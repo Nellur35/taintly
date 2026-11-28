@@ -165,17 +165,17 @@ RULES: list[Rule] = [
     # =========================================================================
     Rule(
         id="SEC8-GH-003",
-        title="External reusable workflow called without commit-SHA pinning",
+        title="Reusable workflow uses a mutable reference",
         severity=Severity.HIGH,
         platform=Platform.GITHUB,
         owasp_cicd="CICD-SEC-8",
         description=(
-            "A reusable workflow from an external repository is referenced by a mutable "
+            "A reusable workflow is referenced by a mutable "
             "tag or branch instead of a full 40-character commit SHA. "
-            "Reusable workflows run with the CALLER's secrets and permissions — "
-            "a compromised or force-pushed tag gives an attacker access to every secret "
-            "available to your workflow. The risk is higher than unpinned actions because "
-            "the called workflow can itself call further nested workflows."
+            "Changing the ref can change the code selected by the caller. Review named "
+            "or inherited secrets on the owning call and evaluate the callee's effective "
+            "GITHUB_TOKEN permissions separately. Each nested call has its own forwarding "
+            "and permission constraints."
         ),
         pattern=ActionsLockAwarePattern(
             RegexPattern(
@@ -215,11 +215,9 @@ RULES: list[Rule] = [
         ],
         stride=["T", "E"],
         threat_narrative=(
-            "Reusable workflows referenced by mutable tags run with the caller's secrets and "
-            "permissions; a force-pushed tag silently substitutes attacker code that executes "
-            "with access to every secret available to your workflow. "
-            "The risk exceeds unpinned actions because called workflows can themselves call "
-            "further nested workflows, multiplying the scope."
+            "A change to the named ref can select different workflow code without an "
+            "edit to the caller. Assess impact using the owning call's explicit secret "
+            "forwarding and the callee's effective token permissions."
         ),
         confidence="high",
     ),
