@@ -1386,6 +1386,7 @@ class CorpusEvidence:
     context_notes: tuple[str, ...] = ()
     context_tags: tuple[str, ...] = ()
     calibration_reason: str = ""
+    threat_narrative: str = ""
 
 
 @dataclass(frozen=True)

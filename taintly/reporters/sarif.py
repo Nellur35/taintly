@@ -69,7 +69,7 @@ def _build_rules(findings: list[Any]) -> list[dict[str, Any]]:
                     + [f"STRIDE:{c}" for c in (f.stride or [])]
                 ),
                 "severity": f.severity.value,
-                "threat_narrative": f.threat_narrative or "",
+                "threat_narrative": "" if f._path_threat_narrative else f.threat_narrative or "",
                 "incidents": f.incidents or [],
             },
         }
@@ -133,6 +133,8 @@ def format_sarif(report: AuditReport) -> str:
         # their dashboards so integrations can filter/group on these
         # without needing tool-specific knowledge.
         properties: dict[str, Any] = {}
+        if f._path_threat_narrative:
+            properties["threat_narrative"] = f.threat_narrative
         if f.finding_family:
             properties["finding_family"] = f.finding_family
         if f.confidence:

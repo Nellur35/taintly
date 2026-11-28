@@ -145,6 +145,12 @@ def flow_evidence(flow: LocalFlow, snippet: str) -> CorpusEvidence:
         notes,
         ("configured-input-flow", "call-authority-" + flow.authority.state),
         "; ".join(flow.review_notes),
+        threat_narrative=(
+            f"The configured value `{flow.source_expr}` reaches the cited shell "
+            "step through local calls. Evaluate the owning guards and how the command interprets "
+            "the value before concluding it can execute. Effective grants and available secrets "
+            "require separate evidence."
+        ),
     )
 
 
