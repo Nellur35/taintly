@@ -140,6 +140,9 @@ jobs:
     assert f"Input 'label' supplied at {tmp_path / caller}:15." in path.context_notes
     assert f"Configured sink: {tmp_path / callee}:9." in path.context_notes
     assert f"Guard at {tmp_path / caller}:12 needs runtime evaluation." in path.context_notes
+    assert "configured value `github.event.issue.title`" in path.threat_narrative
+    assert "owning guards" in path.threat_narrative
+    assert "PR whose title" not in path.threat_narrative
     gap, = [f for f in findings if f.rule_id == "ENGINE-ERR"]
     assert gap.file == path.file
     assert "Line 6: Referenced local action" in gap.description
