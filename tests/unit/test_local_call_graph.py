@@ -500,6 +500,9 @@ runs:
     assert findings[0].severity.name == "HIGH"
     assert findings[0].confidence == "medium"
     assert findings[0].review_needed is (kind == "action")
+    assert "github.event.issue.title" in findings[0].threat_narrative
+    assert "cited shell step" in findings[0].threat_narrative
+    assert "available secrets require separate evidence" in findings[0].threat_narrative
 
 
 @pytest.mark.parametrize(

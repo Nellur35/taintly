@@ -99,6 +99,29 @@ def test_sarif_level_mapping(one_report):
     )
 
 
+def test_sarif_path_narrative_belongs_to_its_result():
+    report = AuditReport(repo_path="/repo", platform="github")
+    sources = ["github.event.comment.body", "github.event.issue.title"]
+    for line, source in enumerate(sources, 1):
+        report.add(
+            Finding(
+                rule_id="XF-GH-005",
+                severity=Severity.HIGH,
+                title="Configured local input",
+                description="A local workflow call forwards an input.",
+                file=".github/workflows/caller.yml",
+                line=line,
+                snippet="",
+                threat_narrative=source,
+                _path_threat_narrative=True,
+            )
+        )
+    run, = json.loads(format_sarif(report))["runs"]
+    rule, = run["tool"]["driver"]["rules"]
+    assert rule["properties"]["threat_narrative"] == ""
+    assert [item["properties"]["threat_narrative"] for item in run["results"]] == sources
+
+
 def test_sarif_artifacts_deduplicated():
     """artifacts array must have one entry per file, not one per finding."""
     report = AuditReport(repo_path="/repo", platform="github")

@@ -2150,6 +2150,8 @@ class Finding:
     """Internal source-bound shell-role witness, excluded from serialized reports."""
     _evidence_trace: EvidenceTrace | None = field(default=None, repr=False, compare=False)
     """Rule-produced ordered evidence for text only; absent from JSON/SARIF conclusions."""
+    _path_threat_narrative: bool = field(default=False, repr=False, compare=False)
+    """When true, the threat narrative describes only this evidence path."""
 
     _source_acquisition_issue: bool = field(default=False, repr=False, compare=False)
     """Internal origin marker for reports of unavailable source."""

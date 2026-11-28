@@ -2748,6 +2748,7 @@ def _run_corpus_rules(
                 family = rule.finding_family or classify_rule(rule.id, rule.owasp_cicd)
                 confidence = rule.confidence or default_confidence(rule.id)
                 review_needed = rule.review_needed or default_review_needed(rule.id)
+                path_narrative = evidence.threat_narrative if evidence is not None else ""
                 if evidence is not None:
                     review_needed = review_needed or evidence.review_needed
                 # Cross-file findings don't have a single workflow_context
@@ -2769,7 +2770,8 @@ def _run_corpus_rules(
                         reference=rule.reference,
                         owasp_cicd=rule.owasp_cicd,
                         stride=rule.stride,
-                        threat_narrative=rule.threat_narrative,
+                        threat_narrative=path_narrative or rule.threat_narrative,
+                        _path_threat_narrative=bool(path_narrative),
                         incidents=rule.incidents,
                         origin="cross-workflow",
                         finding_family=family,
