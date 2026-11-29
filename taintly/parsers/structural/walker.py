@@ -916,6 +916,8 @@ class _Walker:
 
         while i < len(tokens):
             t = tokens[i]
+            if t.kind == TokenKind.EOF:
+                raise TokenizerError(first.line, f"unterminated YAML flow {container}")
             if t.kind in (TokenKind.FLOW_CLOSE_SEQ, TokenKind.FLOW_CLOSE_MAP):
                 i += 1
                 break

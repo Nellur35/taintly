@@ -45,6 +45,19 @@ def test_nested_path_for_step_uses():
     assert ("jobs", "build", "steps", 1, "run") in paths
 
 
+@pytest.mark.parametrize("opening", ["[first", "{key: first"])
+def test_unclosed_flow_reports_cutoff(opening: str) -> None:
+    content = f"before: known\nbroken: {opening}\nafter: unknown\n"
+
+    events = list(walk(content))
+    assert events[0].path == ("before",)
+    assert events[-1].kind is EventKind.CUTOFF
+    assert events[-1].line == 2
+    assert not any(event.path == ("after",) for event in events)
+    with pytest.raises(TokenizerError, match="unterminated YAML flow"):
+        list(walk(content, recover=False))
+
+
 def test_flow_depth_cutoff_preserves_resolved_leaves():
     prefix = "name: ci\nextra: "
     at_limit = prefix + "[" * 128 + "value" + "]" * 128 + "\n"
