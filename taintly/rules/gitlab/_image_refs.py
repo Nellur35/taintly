@@ -8,9 +8,7 @@ from taintly.parsers.structural import EventKind, walk_workflow
 _IMAGE_VARIABLE_RE = re.compile(r"(?:\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\})\Z")
 _IMAGE_DIGEST_RE = re.compile(r"@sha256:[0-9a-fA-F]{64}\Z")
 _LITERAL_IMAGE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]*\Z")
-_NON_IMAGE_OWNERS = frozenset(
-    {"variables", "stages", "include", "cache", "workflow", "services", "pages"}
-)
+_NON_IMAGE_OWNERS = frozenset({"variables", "stages", "include", "cache", "workflow", "services"})
 
 
 class GitlabUnpinnedImagePattern:
@@ -46,9 +44,17 @@ class GitlabUnpinnedImagePattern:
             return []
         matches: list[tuple[int, str]] = []
         unresolved = False
-        for event in walk_workflow(
-            ".gitlab-ci.yml", content=content, include_keys=True, recover=True
-        ):
+        events = tuple(
+            walk_workflow(
+                ".gitlab-ci.yml", content=content, include_keys=True, include_merge_origins=True
+            )
+        )
+        explicit_keys = {
+            event.path
+            for event in events
+            if event.kind is EventKind.MAP_KEY and not event.merge_origins
+        }
+        for event in events:
             if event.kind in {EventKind.ERROR, EventKind.CUTOFF}:
                 unresolved = True
                 continue
@@ -77,6 +83,8 @@ class GitlabUnpinnedImagePattern:
             if not isinstance(path[0], str) or (
                 path[0] in _NON_IMAGE_OWNERS and not (is_service and path[0] == "services")
             ):
+                continue
+            if any(base + (key,) in explicit_keys for base, key in event.merge_origins):
                 continue
             reference = event.value.strip()
             if not reference or _IMAGE_VARIABLE_RE.fullmatch(reference):
