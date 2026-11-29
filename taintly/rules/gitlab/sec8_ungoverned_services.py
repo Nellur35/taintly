@@ -10,7 +10,8 @@ artefacts, and the GitLab token. This makes image pinning more critical
 in GitLab than in GitHub Actions (where job containers are optional).
 """
 
-from taintly.models import Platform, RegexPattern, Rule, SequencePattern, Severity
+from taintly.models import Platform, Rule, SequencePattern, Severity
+from taintly.rules.gitlab._image_refs import GitlabUnpinnedImagePattern
 
 RULES: list[Rule] = [
     # =========================================================================
@@ -23,47 +24,13 @@ RULES: list[Rule] = [
         platform=Platform.GITLAB,
         owasp_cicd="CICD-SEC-8",
         description=(
-            "A GitLab CI global or job-level `image:` references a Docker image with the "
-            "':latest' tag or no tag at all. In GitLab CI, the image is the execution "
-            "environment for the job — all job scripts, secrets ($CI_JOB_TOKEN, masked "
-            "variables, vault secrets), source code, and artefacts run inside this container. "
-            "A mutable image tag means the execution environment can change silently between "
-            "pipeline runs. If the upstream image is compromised, every subsequent pipeline "
-            "run executes attacker code with full access to your CI secrets. "
-            "Pin images to SHA256 digests to guarantee a reproducible, auditable environment."
+            "A GitLab CI global, default or job-level image declaration selects the latest "
+            "tag explicitly or by omitting a tag. The registry can supply a different image "
+            "when that tag changes. This finding identifies the configured reference. "
+            "The effective image, actual execution and access to credentials depend on "
+            "the selected job and its runtime settings."
         ),
-        pattern=RegexPattern(
-            match=(
-                # Covers:
-                #   image: ubuntu:latest       (explicit :latest)
-                #   image: ubuntu              (no tag — implicit :latest)
-                #   image: python:latest
-                #   image:
-                #     name: ubuntu:latest      (expanded form)
-                # Both global (indent 0) and job-level (indent 2).
-                r"^\s*(?:image|name):\s+['\"]?"
-                r"(?:"
-                r"[a-zA-Z0-9][a-zA-Z0-9._/@-]*:latest"  # explicit :latest
-                r"|[a-zA-Z0-9][a-zA-Z0-9._/-]+"  # no colon — no tag
-                r")"
-                r"['\"]?\s*(#.*)?$"
-            ),
-            exclude=[
-                r"^\s*#",
-                r"@sha256:",  # digest-pinned — safe
-                r":(?!latest)[a-zA-Z0-9]",  # has non-latest tag — acceptable
-                r"^\s*(?:stage|script|before_script|after_script|extends|needs"
-                r"|dependencies|artifacts|cache|rules|when|allow_failure"
-                r"|environment|coverage|retry|timeout|tags|only|except"
-                r"|parallel|trigger|inherit|interruptible|resource_group"
-                r"|pages|variables|services|include|default|workflow"
-                r"|before_script|after_script):",  # YAML keys that aren't image names
-                # name: with a simple word (no / or :) is almost always an artifact/cache
-                # name, not a container image. Container images via name: always have a
-                # registry path (contains /) or an explicit :latest tag (caught above).
-                r"^\s*name:\s+['\"]?[a-zA-Z][a-zA-Z0-9_./ -]*['\"]?\s*(#.*)?\s*$",
-            ],
-        ),
+        pattern=GitlabUnpinnedImagePattern(latest_only=True),
         remediation=(
             "Pin the image to a SHA256 digest for a reproducible execution environment:\n"
             "  image: ubuntu@sha256:abc123...   # was ubuntu:latest\n\n"
@@ -77,25 +44,27 @@ RULES: list[Rule] = [
         reference="https://docs.gitlab.com/ee/ci/docker/using_docker_images.html",
         test_positive=[
             "image: ubuntu:latest",
-            "image: python:latest",
-            "  image: ubuntu",
-            "  image: postgres",
-            "    name: ubuntu:latest",
+            "default:\n  image: python:latest",
+            "build:\n  image: ubuntu",
+            "build:\n  image:\n    name: registry.example:5000/team/base",
+            "build:\n  image:\n    name: ubuntu:latest",
         ],
         test_negative=[
             "image: ubuntu:22.04",
             "image: python:3.11-slim",
-            "image: ubuntu@sha256:abc1234def5678",
+            "image: ubuntu:latest@sha256:" + "a" * 64,
+            "build:\n  services:\n    - postgres:latest",
+            "build:\n  script: |\n    echo 'image: ubuntu:latest'",
+            "build:\n  artifacts:\n    name: ubuntu:latest",
             "  # image: ubuntu:latest",
-            "  stage: test",
         ],
         stride=["T"],
         threat_narrative=(
-            "A :latest tag or bare image name resolves to whatever the registry currently "
-            "holds, meaning any push to the image repository silently changes the execution "
-            "environment for every subsequent pipeline run. A compromised upstream image "
-            "executes with full access to all CI/CD variables, source code, and build "
-            "artifacts in the job."
+            "If the selected job runs this image and the latest tag has moved, the job "
+            "can run a different image without a CI configuration change. If the "
+            "replacement is malicious, it can access only the data and credentials "
+            "made available to that job. The configuration does not establish that "
+            "the tag moved or that the image ran."
         ),
         confidence="high",
     ),

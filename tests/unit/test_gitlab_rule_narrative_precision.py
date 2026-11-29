@@ -85,3 +85,23 @@ def test_sec8_omitted_ref_and_sha_pin_keep_existing_detection_boundary(
 
     assert finding.severity == Severity.HIGH
     assert _findings(tmp_path, "SEC8-GL-002", pinned_ref) == []
+
+
+def test_latest_image_rule_keeps_image_and_service_ownership(tmp_path: Path) -> None:
+    content = (
+        "default:\n"
+        "  image: alpine:3.20\n"
+        "build:\n"
+        "  image:\n"
+        "    name: registry.example:5000/team/base\n"
+        "  services: [postgres:latest]\n"
+        "  artifacts:\n"
+        "    name: scratch:latest\n"
+        "  script: |\n"
+        "    echo 'image: ubuntu:latest'\n"
+    )
+
+    (finding,) = _findings(tmp_path, "SEC8-GL-001", content)
+    assert finding.line == 5
+    assert "registry.example:5000/team/base" in finding.snippet
+    assert [finding.line for finding in _findings(tmp_path, "SEC3-GL-005", content)] == [2, 5, 6]
