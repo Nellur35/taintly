@@ -105,9 +105,9 @@ python -m taintly /path/to/repo --platform codebuild
 **GitHub Actions** — after checking out the target repository:
 
 ```yaml
-- uses: Nellur35/taintly@84da2b7ad3a93b25100fefda47c9fa446eaf8d28  # reviewed commit
+- uses: Nellur35/taintly@1dac521e889f25068ee29af1553634682dec4f29  # reviewed commit
   with:
-    version: 84da2b7ad3a93b25100fefda47c9fa446eaf8d28
+    version: 1dac521e889f25068ee29af1553634682dec4f29
     fail-on: HIGH
 ```
 
@@ -125,7 +125,7 @@ taintly:
   image: python:3.12-slim
   before_script:
     - apt-get update && apt-get install -y --no-install-recommends git ca-certificates
-    - python -m pip install "git+https://github.com/Nellur35/taintly@84da2b7ad3a93b25100fefda47c9fa446eaf8d28"
+    - python -m pip install "git+https://github.com/Nellur35/taintly@1dac521e889f25068ee29af1553634682dec4f29"
   script:
     - python -m taintly . --fail-on HIGH
 ```
@@ -146,9 +146,9 @@ On an Ubuntu runner, add these steps after checking out the target repository:
   run: |
     directory="$(mktemp -d -- "$RUNNER_TEMP/taintly-sarif.XXXXXX")"
     printf 'path=%s/report.sarif\n' "$directory" >> "$GITHUB_OUTPUT"
-- uses: Nellur35/taintly@84da2b7ad3a93b25100fefda47c9fa446eaf8d28  # reviewed commit
+- uses: Nellur35/taintly@1dac521e889f25068ee29af1553634682dec4f29  # reviewed commit
   with:
-    version: 84da2b7ad3a93b25100fefda47c9fa446eaf8d28
+    version: 1dac521e889f25068ee29af1553634682dec4f29
     fail-on: HIGH
     upload-sarif: true
     sarif-file: ${{ steps.sarif_path.outputs.path }}
@@ -208,9 +208,9 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
         with:
           persist-credentials: false
-      - uses: Nellur35/taintly@84da2b7ad3a93b25100fefda47c9fa446eaf8d28  # reviewed commit
+      - uses: Nellur35/taintly@1dac521e889f25068ee29af1553634682dec4f29  # reviewed commit
         with:
-          version: 84da2b7ad3a93b25100fefda47c9fa446eaf8d28
+          version: 1dac521e889f25068ee29af1553634682dec4f29
           fail-on: HIGH
 ```
 
@@ -258,9 +258,9 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
         with:
           persist-credentials: false
-      - uses: Nellur35/taintly@84da2b7ad3a93b25100fefda47c9fa446eaf8d28  # reviewed commit
+      - uses: Nellur35/taintly@1dac521e889f25068ee29af1553634682dec4f29  # reviewed commit
         with:
-          version: 84da2b7ad3a93b25100fefda47c9fa446eaf8d28
+          version: 1dac521e889f25068ee29af1553634682dec4f29
           extra-args: --diff .taintly-baseline.json --fail-on HIGH
 ```
 
@@ -290,7 +290,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install a reviewed scanner revision
-        run: python -m pip install "git+https://github.com/Nellur35/taintly@84da2b7ad3a93b25100fefda47c9fa446eaf8d28"
+        run: python -m pip install "git+https://github.com/Nellur35/taintly@1dac521e889f25068ee29af1553634682dec4f29"
       - name: Static scan and pinned-reference checks
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
