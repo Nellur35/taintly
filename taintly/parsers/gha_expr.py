@@ -44,7 +44,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 
 __all__ = [
@@ -356,6 +356,12 @@ def canonical_path(node: object) -> str | None:
     dotted path (``github.event.pull_request.title``), or ``None`` when the
     spine contains a dynamic index, an object filter (``.*``), or is rooted in
     anything other than a plain context variable (e.g. a function call)."""
+    parts = _context_path_segments(node)
+    return ".".join(parts).lower() if parts is not None else None
+
+
+def _context_path_segments(node: object) -> tuple[str, ...] | None:
+    """Preserve literal index keys as single components."""
     parts: list[str] = []
     cur = node
     while True:
@@ -375,7 +381,7 @@ def canonical_path(node: object) -> str | None:
             cur = roundtrip_value
         else:
             return None
-    return ".".join(reversed(parts)).lower()
+    return tuple(reversed(parts))
 
 
 def _json_roundtrip_value(node: object) -> object | None:
@@ -607,6 +613,42 @@ def result_provenance_paths(body: str) -> list[str]:
     for path in _iter_result_provenance(parse(body)):
         seen.setdefault(path, None)
     return list(seen)
+
+
+def _iter_exact_result_segments(node: object) -> Iterator[tuple[str, ...]]:
+    parts = _context_path_segments(node)
+    if parts is not None:
+        yield tuple(part.lower() for part in parts)
+        return
+
+    operands: Iterable[object]
+    if isinstance(node, Binary):
+        left = _truthiness(node.left)
+        # A value on the left of an OR may itself select that value.
+        # Traversing gated right operands needs a proved selecting condition.
+        if node.op == "||":
+            operands = (node.right,) if left is False else (node.left,)
+        elif node.op == "&&" and left is True:
+            operands = (node.right,)
+        else:
+            return
+    elif isinstance(node, Call):
+        operands = _literal_format_args(node)
+    else:
+        return
+    for operand in operands:
+        yield from _iter_exact_result_segments(operand)
+
+
+def exact_result_provenance_segments(body: str) -> list[tuple[str, ...]]:
+    """Return exact references contributing values in the supported profile.
+
+    Static references and inserted arguments of literal format calls
+    preserve evidence. An AND or OR right operand contributes only
+    when bounded truthiness proves that operand is selected. Opaque
+    calls and dynamic lookup paths do not supply exact references.
+    """
+    return list(dict.fromkeys(_iter_exact_result_segments(parse(body))))
 
 
 def iter_expression_bodies(text: str) -> Iterator[str]:

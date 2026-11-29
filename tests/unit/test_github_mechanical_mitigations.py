@@ -344,3 +344,116 @@ def test_compound_repo_comparison_guard_does_not_suppress_findings(github_rules,
     ]
 
     assert findings
+
+
+@pytest.mark.parametrize(
+    ("declaration", "guard", "manual_evidence"),
+    [
+        ("        type: string\n", "github.event_name == 'workflow_dispatch'", True),
+        ("        required: true\n", "github.event_name == 'workflow_dispatch'", True),
+        ("        type: number\n", "github.event_name == 'workflow_dispatch'", False),
+        ("        type: string\n", "github.event_name == 'push'", False),
+        (
+            "        type: string\n",
+            "\n          expression: github.event_name == 'push'",
+            False,
+        ),
+        ("        - string\n", "github.event_name == 'workflow_dispatch'", False),
+        ("        - type: string\n", "github.event_name == 'workflow_dispatch'", False),
+        ("        arbitrary: text\n", "github.event_name == 'workflow_dispatch'", False),
+        (
+            "        description:\n          value: Display label\n        required: true\n",
+            "github.event_name == 'workflow_dispatch'",
+            False,
+        ),
+    ],
+)
+def test_workflow_input_evidence_belongs_to_the_manual_entry(
+    github_rules, tmp_path, declaration, guard, manual_evidence
+):
+    content = (
+        "on:\n"
+        "  workflow_dispatch:\n"
+        "    inputs:\n"
+        "      label:\n"
+        f"{declaration}"
+        "  workflow_call:\n"
+        "    inputs:\n"
+        "      label:\n"
+        "        type: string\n"
+        "jobs:\n"
+        "  display:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        f"      - if: {guard}\n"
+        '        run: echo "${{ inputs.label }}"\n'
+    )
+    path = tmp_path / ".github" / "workflows" / "display.yml"
+    path.parent.mkdir(parents=True)
+    path.write_text(content, encoding="utf-8")
+    findings = _sec4_gh_008_findings(path, github_rules)
+    assert findings
+    notes = [
+        note
+        for finding in findings
+        for note in finding.context_notes
+        if note.startswith("Manual workflow_dispatch input")
+    ]
+    assert bool(notes) is manual_evidence
+    if manual_evidence:
+        assert "'label'" in notes[0]
+        assert "line 4" in notes[0]
+        assert "reusable callers are separate" in notes[0]
+
+
+@pytest.mark.parametrize(
+    ("reference", "manual_evidence"),
+    [
+        ("inputs", False),
+        ("github.event.inputs", False),
+        ("inputs.inputs", True),
+        ("github.event.inputs.inputs", True),
+        ("github['event']['inputs']['inputs']", True),
+        ("github['event.inputs'].inputs", False),
+        ("format('constant', inputs.inputs)", False),
+        ("format('{1}', inputs.inputs, 'constant')", False),
+        ("format('{{0}}', inputs.inputs)", False),
+        ("format('{1}', 'constant', inputs.inputs)", True),
+        ("inputs.inputs || 'default'", True),
+        ("1 || inputs.inputs", False),
+        ("0 && inputs.inputs", False),
+        ("('a' == 'b') && inputs.inputs", False),
+        ("false || inputs.inputs", True),
+        ("true && inputs.inputs", True),
+    ],
+)
+def test_workflow_input_evidence_requires_a_named_field(
+    github_rules, tmp_path, reference, manual_evidence
+):
+    expression = "$" + "{{ " + reference + " }}"
+    workflow = (
+        "on:\n"
+        "  workflow_dispatch:\n"
+        "    inputs:\n"
+        "      inputs:\n"
+        "        type: string\n"
+        "jobs:\n"
+        "  display:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        f'      - run: echo "{expression}"\n'
+    )
+    path = tmp_path / ".github" / "workflows" / "display.yml"
+    path.parent.mkdir(parents=True)
+    path.write_text(workflow, encoding="utf-8")
+    findings = _sec4_gh_008_findings(path, github_rules)
+    assert findings
+    notes = [
+        note
+        for finding in findings
+        for note in finding.context_notes
+        if note.startswith("Manual workflow_dispatch input")
+    ]
+    assert bool(notes) is manual_evidence
+    if manual_evidence:
+        assert "'inputs'" in notes[0]
