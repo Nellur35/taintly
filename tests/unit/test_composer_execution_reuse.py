@@ -253,12 +253,35 @@ def test_extraction_failure_is_not_cached_and_retention_is_bounded(monkeypatch):
             composer._execution_structure(WORKFLOW)
         assert composer._execution_structure(WORKFLOW).events is not None
         composer._execution_structure(WORKFLOW)
-        for index in range(12):
+        for index in range(composer._EXECUTION_STRUCTURE_CACHE_LIMIT + 4):
             composer._execution_structure(WORKFLOW + f"# {index}\n")
         cache = _EXECUTION_STRUCTURE_CACHE.get()
         assert cache is not None
         assert len(cache.entries) == composer._EXECUTION_STRUCTURE_CACHE_LIMIT
-    assert len(calls) == 14
+        assert cache.retained_source_chars == sum(map(len, cache.entries))
+    assert len(calls) == composer._EXECUTION_STRUCTURE_CACHE_LIMIT + 6
+
+
+def test_cache_source_budget_evicts_least_recently_used_contents(monkeypatch):
+    from taintly import composer
+
+    first, second, third = (WORKFLOW + f"# {name}\n" for name in ("a", "b", "c"))
+    large = WORKFLOW + "# " + "x" * len(WORKFLOW) + "\n"
+    budget = len(first) + len(second) + len(third)
+    monkeypatch.setattr(composer, "_EXECUTION_STRUCTURE_CACHE_MAX_SOURCE_CHARS", budget)
+    with composer_execution_structure_cache():
+        cache = _EXECUTION_STRUCTURE_CACHE.get()
+        assert cache is not None
+        structure = composer._execution_structure(first)
+        composer._execution_structure(second)
+        composer._execution_structure(third)
+        assert composer._execution_structure(first) is structure
+        assert cache.retained_source_chars == budget
+
+        composer._execution_structure(large)
+        assert list(cache.entries) == [first, large]
+        assert cache.retained_source_chars == len(first) + len(large) <= budget
+        assert composer._execution_structure(first) is structure
 
 
 def test_changed_helper_implementation_bypasses_active_cache(monkeypatch):
