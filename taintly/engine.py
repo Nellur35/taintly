@@ -506,6 +506,7 @@ def _append_incomplete_pattern_diagnostic(
             ),
             file=filepath,
             _pattern_analysis_incomplete=True,
+            _pattern_analysis_rule_id=rule_id,
         )
     )
 
@@ -2058,13 +2059,25 @@ def coalesce_gitlab_project_include_findings(findings: list[Finding]) -> list[Fi
             finding.review_needed,
         )
 
+    def diagnostic_identity(finding: Finding) -> tuple[str, int, str]:
+        return finding.file, finding.line, finding.description
+
     canonical = {identity(finding) for finding in findings if finding.rule_id == "SEC3-GL-002"}
-    if not canonical:
+    canonical_gaps = {
+        diagnostic_identity(finding)
+        for finding in findings
+        if finding._pattern_analysis_rule_id == "SEC3-GL-002"
+    }
+    if not canonical and not canonical_gaps:
         return findings
     return [
         finding
         for finding in findings
-        if finding.rule_id != "SEC8-GL-002" or identity(finding) not in canonical
+        if (finding.rule_id != "SEC8-GL-002" or identity(finding) not in canonical)
+        and (
+            finding._pattern_analysis_rule_id != "SEC8-GL-002"
+            or diagnostic_identity(finding) not in canonical_gaps
+        )
     ]
 
 

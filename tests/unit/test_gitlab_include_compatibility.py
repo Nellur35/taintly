@@ -144,12 +144,16 @@ def test_pinned_project_and_unrelated_text_are_not_legacy_findings(tmp_path, mon
     assert _run(tmp_path, monkeypatch, capsys)[0] == []
 
 
-def test_legacy_selected_alone_preserves_unresolved_coverage(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("options,owner", [((), PRIMARY), (("--exclude-rule", PRIMARY), LEGACY)])
+def test_unresolved_include_has_one_owned_diagnostic(tmp_path, monkeypatch, capsys, options, owner):
     _write(tmp_path, BLOCK.replace("ref: main", "ref: $CI_COMMIT_REF_NAME"))
-    selected, report, code = _run(tmp_path, monkeypatch, capsys, "--exclude-rule", PRIMARY)
+    selected, report, code = _run(tmp_path, monkeypatch, capsys, *options)
     assert selected == []
     assert report["coverage_status"] == "incomplete"
     assert code == 11
+    (diagnostic,) = report["errors"]
+    assert owner in diagnostic["title"]
+    assert "project include revision could not be resolved" in diagnostic["description"]
 
 
 def test_remote_group_reports_one_finding_per_source_after_inline_policy(monkeypatch, capsys):
@@ -192,4 +196,25 @@ def test_remote_group_reports_one_finding_per_source_after_inline_policy(monkeyp
     assert [(f["file"], f["rule_id"]) for f in report["findings"] if f["rule_id"] in PAIR] == [
         ("one/.gitlab-ci.yml", PRIMARY),
         ("two/.gitlab-ci.yml", LEGACY),
+    ]
+
+
+def test_coalescing_keeps_independent_incomplete_reasons_and_sources():
+    from taintly.engine import (
+        _append_incomplete_pattern_diagnostic,
+        coalesce_gitlab_project_include_findings,
+    )
+
+    diagnostics = []
+    _append_incomplete_pattern_diagnostic(diagnostics, PRIMARY, "a.yml", ["owned ref unavailable"])
+    _append_incomplete_pattern_diagnostic(diagnostics, LEGACY, "a.yml", ["owned ref unavailable"])
+    _append_incomplete_pattern_diagnostic(
+        diagnostics, LEGACY, "a.yml", ["legacy selector coverage incomplete"]
+    )
+    _append_incomplete_pattern_diagnostic(diagnostics, LEGACY, "b.yml", ["owned ref unavailable"])
+
+    assert coalesce_gitlab_project_include_findings(diagnostics) == [
+        diagnostics[0],
+        diagnostics[2],
+        diagnostics[3],
     ]
