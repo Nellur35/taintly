@@ -22,11 +22,11 @@ inputs:
 
   version:
     description: "Scanner git ref to install. Defaults to the verified immutable commit
-      4caadd749860a7d79ef9cbad3173b6c0736414fc. The scanner ref is independent
+      84da2b7ad3a93b25100fefda47c9fa446eaf8d28. The scanner ref is independent
       of the Action wrapper ref. Use an existing full commit SHA for repeatable
       source selection; no floating release tag is assumed."
     required: false
-    default: "4caadd749860a7d79ef9cbad3173b6c0736414fc"
+    default: "84da2b7ad3a93b25100fefda47c9fa446eaf8d28"
 
   python-version:
     description: "Python version used to run the scanner. Requires 3.10+; defaults to 3.12."
