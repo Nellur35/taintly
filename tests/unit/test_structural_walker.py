@@ -45,16 +45,27 @@ def test_nested_path_for_step_uses():
     assert ("jobs", "build", "steps", 1, "run") in paths
 
 
-@pytest.mark.parametrize("opening", ["[first", "{key: first"])
-def test_unclosed_flow_reports_cutoff(opening: str) -> None:
-    content = f"before: known\nbroken: {opening}\nafter: unknown\n"
+@pytest.mark.parametrize(
+    ("invalid_flow", "reason"),
+    [
+        ("[first", "unterminated"),
+        ("{key: first", "unterminated"),
+        ("[first}", "mismatched"),
+        ("{key: first]", "mismatched"),
+    ],
+)
+def test_invalid_flow_discards_its_leaves_and_reports_cutoff(
+    invalid_flow: str, reason: str
+) -> None:
+    content = f"before: known\nbroken: {invalid_flow}\nafter: unknown\n"
 
     events = list(walk(content))
-    assert events[0].path == ("before",)
-    assert events[-1].kind is EventKind.CUTOFF
+    assert [(event.kind, event.path) for event in events] == [
+        (EventKind.LEAF_SCALAR, ("before",)),
+        (EventKind.CUTOFF, ()),
+    ]
     assert events[-1].line == 2
-    assert not any(event.path == ("after",) for event in events)
-    with pytest.raises(TokenizerError, match="unterminated YAML flow"):
+    with pytest.raises(TokenizerError, match=f"{reason} YAML flow"):
         list(walk(content, recover=False))
 
 
