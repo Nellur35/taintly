@@ -99,8 +99,8 @@ def _source_root(repo_path: str) -> Path | None:
                 return parent if Path(fsdecode(top)) == parent else None
     except (GitEvidenceError, OSError, RuntimeError):
         return None
-    # Exported sources keep the caller's local root as their document base.
-    return scope
+    # A standalone scan directory does not establish a repository base.
+    return None
 
 
 def _artifact_location(root: Path | None, filepath: str) -> dict[str, str]:
