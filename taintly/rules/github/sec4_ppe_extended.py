@@ -38,7 +38,7 @@ from taintly.workflow_corpus import is_fork_reachable
 
 from .._build_tools import BUILD_TOOL_ANCHOR as _BUILD_TOOL_ANCHOR
 from ._job_output_domains import build_workflow_output_view
-from ._workflow_input_sinks import is_workflow_input_executable_sink
+from ._workflow_input_sinks import WorkflowInputExecutablePattern, is_workflow_input_executable_sink
 from .lotp import _checkout_action_state, _is_run_block_header, _OrderedPrBuildPattern
 from .sec3_sec4_supply_chain_ppe import _DANGEROUS_GITHUB_CONTEXT_RE
 
@@ -1479,7 +1479,7 @@ RULES: list[Rule] = [
             "this as an attacker-controlled path. The splice alone does not prove "
             "attacker access or sensitive job permissions."
         ),
-        pattern=WorkflowAwarePattern(
+        pattern=WorkflowInputExecutablePattern(
             path=[
                 "jobs.*.steps[*].run",
                 "jobs.*.steps[*].with.*",

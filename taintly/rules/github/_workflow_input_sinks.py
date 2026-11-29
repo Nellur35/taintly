@@ -8,15 +8,19 @@ place so rules do not disagree about which YAML fields execute text.
 from __future__ import annotations
 
 import re
+from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 
+from taintly.eventguard import event_guard_verdict
 from taintly.parsers.gha_expr import (
     ExprSyntaxError,
+    exact_result_provenance_segments,
     iter_expression_bodies,
     result_provenance_paths,
 )
 from taintly.parsers.structural import EventKind, walk_workflow
-from taintly.workflow_aware_pattern import PredicateContext
+from taintly.workflow_aware_pattern import PredicateContext, WorkflowAwarePattern
 
 _INPUTS_REF_FALLBACK_RE = re.compile(
     r"\b(?P<namespace>github\s*\.\s*event\s*\.\s*inputs|inputs)\s*"
@@ -26,6 +30,7 @@ _INPUTS_REF_FALLBACK_RE = re.compile(
 )
 
 _SAFE_INPUT_TYPES = frozenset({"boolean", "choice", "environment", "number"})
+_DISPATCH_TEXT_INPUT_FIELDS = frozenset({"default", "description", "required", "type"})
 
 # Action inputs whose values are interpreted as shell or script source.  This
 # is deliberately action-specific: a generic ``with.command`` or
@@ -160,6 +165,119 @@ def _is_step_execution_path(path: tuple[object, ...], ctx: PredicateContext) -> 
         slot = (_action_name(ctx.step_uses(path) or ""), path[5].lower())
         return slot in SHELL_EXECUTING_ACTION_SLOTS
     return False
+
+
+def _manual_input_names(value: str) -> set[str]:
+    names = set()
+    try:
+        for body in iter_expression_bodies(value):
+            for parts in exact_result_provenance_segments(body):
+                if parts[:-1] in {("inputs",), ("github", "event", "inputs")}:
+                    names.add(parts[-1])
+    except ExprSyntaxError:
+        return set()
+    return names
+
+
+@dataclass(frozen=True)
+class _DispatchInputContext:
+    notes: tuple[str, ...]
+
+
+class WorkflowInputExecutablePattern(WorkflowAwarePattern):
+    """Attach an owning manual-input declaration to direct shell findings."""
+
+    def context_notes_for_matches(
+        self, content: str, filepath: str, matches: list[tuple[int, str]]
+    ) -> list[_DispatchInputContext | None] | None:
+        if not matches:
+            return None
+        events = tuple(
+            walk_workflow(filepath, content=content, include_keys=True, include_merge_origins=True)
+        )
+        if any(e.kind in {EventKind.ERROR, EventKind.CUTOFF} or e.merge_origins for e in events):
+            return None
+        keys = Counter(e.path for e in events if e.kind == EventKind.MAP_KEY)
+        leaves = tuple(e for e in events if e.kind == EventKind.LEAF_SCALAR)
+        leaf_paths = {e.path for e in leaves}
+        if any(count > 1 for count in keys.values()) or len(leaf_paths) != len(leaves):
+            return None
+        ctx = PredicateContext(leaves)
+        declaration_prefix = ("on", "workflow_dispatch", "inputs")
+        declarations = [
+            e
+            for e in events
+            if e.kind == EventKind.MAP_KEY
+            and e.path[:-1] == declaration_prefix
+            and isinstance(e.path[-1], str)
+            and re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_-]*", e.path[-1])
+        ]
+        name_counts = Counter(str(e.path[-1]).lower() for e in declarations)
+        declared_fields: dict[tuple[object, ...], list[tuple[object, ...]]] = {}
+        for path in keys:
+            if len(path) == 5 and path[:3] == declaration_prefix:
+                declared_fields.setdefault(path[:-1], []).append(path)
+        free_text = {}
+        for declaration in declarations:
+            name = str(declaration.path[-1]).lower()
+            type_path = declaration.path + ("type",)
+            kind = ctx.get_value(type_path)
+            fields = declared_fields.get(declaration.path)
+            if name_counts[name] != 1 or not fields:
+                continue
+            if any(
+                field[-1] not in _DISPATCH_TEXT_INPUT_FIELDS or field not in leaf_paths
+                for field in fields
+            ):
+                continue
+            if kind == "string" or (kind is None and type_path not in keys):
+                free_text[name] = (declaration.line, kind)
+        if not free_text:
+            return None
+
+        lines = {line for line, _ in matches}
+        owners: Counter[int] = Counter()
+        evidence: dict[int, _DispatchInputContext] = {}
+        for leaf in leaves:
+            step_execution = _is_step_execution_path(leaf.path, ctx)
+            path = leaf.path
+            caller_input = len(path) == 4 and path[0] == "jobs" and path[2] == "with"
+            if not step_execution and not caller_input:
+                continue
+            run = step_execution and path[-1] == "run"
+            guard_paths = (path[:2] + ("if",), path[:4] + ("if",)) if run else ()
+            malformed_guard = any(
+                guard in keys and guard not in leaf_paths for guard in guard_paths
+            )
+            guards = tuple(
+                event_guard_verdict(ctx.get_value(guard), "workflow_dispatch")
+                for guard in guard_paths
+            )
+            for line, value in leaf.block_lines or ((leaf.line, leaf.value or ""),):
+                if line not in lines:
+                    continue
+                owners[line] += 1
+                if not run or malformed_guard or False in guards:
+                    continue
+                names = _manual_input_names(value)
+                notes = []
+                for name in sorted(names & free_text.keys()):
+                    source_line, kind = free_text[name]
+                    source_type = (
+                        "declared as string" if kind == "string" else "without an explicit type"
+                    )
+                    notes.append(
+                        f"Manual workflow_dispatch input '{name}' ({source_type}, line {source_line}) "
+                        "can be substituted into this step's executable source. This evidence applies "
+                        "to the manual entry; inputs supplied by reusable callers are separate."
+                    )
+                if notes:
+                    if None in guards:
+                        notes.append(
+                            "The owning conditions for this manual path require runtime evaluation."
+                        )
+                    evidence[line] = _DispatchInputContext(tuple(notes))
+        return [evidence.get(line) if owners[line] == 1 else None for line, _ in matches]
 
 
 def _resolve_local_workflow(
