@@ -2158,6 +2158,8 @@ class Finding:
 
     _pattern_analysis_incomplete: bool = field(default=False, repr=False, compare=False)
     """The pattern provided a coverage reason for the retained partial results."""
+    _pattern_analysis_rule_id: str = field(default="", repr=False, compare=False)
+    """Internal owner of a pattern-analysis diagnostic."""
 
     def report_snippet(self) -> str:
         """Return the source preview intended for logs and reports."""

@@ -11,16 +11,27 @@ duplicates that used to co-fire and were collapsed.
 
 ## Retired duplicates
 
-Three GitHub-side same-condition pairs have been collapsed:
+Two GitHub-side same-condition pairs have been collapsed:
 
 | Retired pair | Reason | Surviving rule |
 |---|---|---|
-| `SEC8-GL-002` (HIGH) | identical condition to `SEC3-GL-002`, same severity | `SEC3-GL-002` |
 | `SEC6-GH-011` (MEDIUM) | identical condition to `SEC4-GH-012`, latter is HIGH | `SEC4-GH-012` |
 | `SEC8-GH-003` on branch refs | covered by `SEC3-GH-002` (HIGH); SEC8-GH-003 retains the tag-pin case | `SEC3-GH-002` for branches; `SEC8-GH-003` for tags |
 
 After these retires, the only remaining co-fires are *intentional layered
 findings* — different threat angles on the same line.
+
+## GitLab project include compatibility
+
+`SEC3-GL-002` checks the revision of the owning project include.
+`SEC8-GL-002` remains eligible for the same finding where its historical
+selector matched that location. Reports prefer the `SEC3-GL-002` finding
+when both survive policy filters. An exclusion or waiver for either ID
+applies to that ID alone.
+
+Baseline creation stores both eligible fingerprints. Diff mode applies the
+fingerprints independently before combining duplicate findings in the report.
+A baseline accepting only one ID leaves the other reportable.
 
 ## Intentional co-fires (NOT duplicates)
 

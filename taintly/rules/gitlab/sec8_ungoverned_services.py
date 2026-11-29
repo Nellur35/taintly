@@ -10,8 +10,9 @@ artefacts, and the GitLab token. This makes image pinning more critical
 in GitLab than in GitHub Actions (where job containers are optional).
 """
 
-from taintly.models import Platform, Rule, SequencePattern, Severity
+from taintly.models import Platform, Rule, Severity
 from taintly.rules.gitlab._image_refs import GitlabUnpinnedImagePattern
+from taintly.rules.gitlab._include_refs import _LegacyProjectIncludePattern
 
 RULES: list[Rule] = [
     # =========================================================================
@@ -69,13 +70,8 @@ RULES: list[Rule] = [
         confidence="high",
     ),
     # =========================================================================
-    # SEC8-GL-002 was a near-perfect duplicate of SEC3-GL-002 (same
-    # SequencePattern, same severity, same remediation in spirit). Both
-    # fired on every ``include: project:`` without a pinned ref. The
-    # distinction was OWASP-category framing (SEC-8 ungoverned-services
-    # vs SEC-3 supply-chain) but at the line level it produced 2x the
-    # findings on the same workflow line.  Removed after a 1:1 line
-    # overlap with SEC3-GL-002 was confirmed.  Use SEC3-GL-002.
+    # SEC8-GL-002 retains its historical identity where the owned include
+    # also has a legacy match. The report prefers SEC3-GL-002 after policy.
     # =========================================================================
     Rule(
         id="SEC8-GL-002",
@@ -93,21 +89,7 @@ RULES: list[Rule] = [
             "Pin to a full 40-character commit SHA so the included configuration is "
             "immutable and auditable."
         ),
-        pattern=SequencePattern(
-            # Fires when `project:` appears in an include block but is NOT followed
-            # by a `ref:` containing a full 40-char commit SHA within the next 4 lines.
-            pattern_a=r"^\s+(?:-\s*)?project:\s+['\"]?[a-zA-Z0-9]",
-            absent_within=r"ref:\s+['\"]?[a-f0-9]{40}['\"]?",
-            # Scope to `include: project:` only. An include item ALWAYS carries
-            # `file:`; a `trigger: project:` (branch-pinned downstream pipeline)
-            # and `needs: project:` (cross-project artifact dep) do not — and
-            # those are legitimate, not unpinned includes. Requiring `file:`
-            # drops that false-positive class (the same one SEC3-GL-002's walker
-            # migration closed; this SequencePattern had reintroduced it).
-            requires_within=r"\bfile\s*:",
-            lookahead_lines=4,
-            exclude=[r"^\s*#"],
-        ),
+        pattern=_LegacyProjectIncludePattern(),
         remediation=(
             "Pin the included configuration to a commit SHA:\n\n"
             "include:\n"

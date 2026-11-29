@@ -56,11 +56,18 @@ describe the same simple input splice in a structurally verified
 metadata or unknown sink ownership retain their separate findings.
 
 Integrations that apply custom finding suppressions should use
-`taintly.engine.scan_repo(..., coalesce_overlaps=False)`, apply those filters,
-then call `taintly.engine.coalesce_input_script_findings(report.findings)`
-and `report.summarize()`. Consolidate before saving or comparing a baseline,
-scoring, or rendering. This preserves the input warning when the JavaScript
-rule is disabled or ignored. The CLI follows this order automatically.
+`taintly.engine.scan_repo(..., coalesce_overlaps=False)` and apply those
+filters first. Use the coalescers in `taintly.engine` at the appropriate
+stage and assign the result back to `report.findings`.
+
+- Apply `coalesce_input_script_findings` before baseline creation or diffing
+  to keep the GitHub fallback when the JavaScript rule is disabled or ignored.
+- Apply `coalesce_gitlab_project_include_findings` after baseline processing.
+  Saving and comparing the two eligible GitLab include identities separately
+  preserves older per-ID fingerprints and waivers.
+
+Call `report.summarize()` before scoring or rendering. The CLI follows
+this order automatically.
 `scan_file` remains the per-file candidate API; it does not consolidate reports.
 
 The main expected benefit is avoiding repeated process startup and rule loading
