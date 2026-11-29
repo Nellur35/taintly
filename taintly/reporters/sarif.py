@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+from os import fsdecode, fsencode
+from pathlib import Path
 from typing import Any
+from urllib.parse import quote_from_bytes
 
 from taintly.baseline import fingerprint
+from taintly.git_evidence import GitEvidenceError, read_local_git
 from taintly.models import AuditReport, Severity
 from taintly.reporters.text import INVENTORY_RULE_IDS, _security_findings
 from taintly.source_inventory import engine_error_message
@@ -81,7 +85,39 @@ def _build_rules(findings: list[Any]) -> list[dict[str, Any]]:
     return list(seen.values())
 
 
-def _build_notifications(report: AuditReport) -> list[dict[str, Any]]:
+def _source_root(repo_path: str) -> Path | None:
+    """Use an established checkout root without changing the scan or baseline scope."""
+    scope = Path(repo_path)
+    if not scope.is_absolute() or ".." in scope.parts:
+        return None
+    try:
+        if scope.resolve() != scope:
+            return None
+        for parent in (scope, *scope.parents):
+            if (parent / ".git").exists():
+                top = read_local_git(scope, "rev-parse", "--show-toplevel").rstrip(b"\r\n")
+                return parent if Path(fsdecode(top)) == parent else None
+    except (GitEvidenceError, OSError, RuntimeError):
+        return None
+    # Exported sources keep the caller's local root as their document base.
+    return scope
+
+
+def _artifact_location(root: Path | None, filepath: str) -> dict[str, str]:
+    path = Path(filepath)
+    if root is not None and ".." not in path.parts and path != root and path.is_relative_to(root):
+        try:
+            if path.resolve() == path:
+                relative = path.relative_to(root).as_posix()
+                filepath = quote_from_bytes(fsencode(relative), safe="/")
+        except (OSError, RuntimeError, UnicodeError):
+            pass  # Keep an unresolved location as originally reported.
+    return {"uri": filepath, "uriBaseId": "%SRCROOT%"}
+
+
+def _build_notifications(
+    report: AuditReport, artifact_locations: dict[str, dict[str, str]]
+) -> list[dict[str, Any]]:
     """Mirror ENGINE-ERR findings into SARIF tool-execution notifications.
 
     Per SARIF 2.1.0 §3.58, runtime events the tool itself raises (file
@@ -105,12 +141,7 @@ def _build_notifications(report: AuditReport) -> list[dict[str, Any]]:
                 "descriptor": {"id": f.rule_id},
                 "locations": [
                     {
-                        "physicalLocation": {
-                            "artifactLocation": {
-                                "uri": f.file,
-                                "uriBaseId": "%SRCROOT%",
-                            },
-                        },
+                        "physicalLocation": {"artifactLocation": artifact_locations[f.file]},
                     }
                 ]
                 if f.file
@@ -125,6 +156,11 @@ def format_sarif(report: AuditReport) -> str:
     # emitted in a stable, content-derived order — byte-identical across runs.
     findings = sorted(report.findings, key=_finding_sort_key)
     rules = _build_rules(findings)
+    root = _source_root(report.repo_path) if findings else None
+    artifact_locations = {
+        filepath: _artifact_location(root, filepath)
+        for filepath in dict.fromkeys(f.file for f in findings)
+    }
 
     results = []
     for f in findings:
@@ -174,10 +210,7 @@ def format_sarif(report: AuditReport) -> str:
             "locations": [
                 {
                     "physicalLocation": {
-                        "artifactLocation": {
-                            "uri": f.file,
-                            "uriBaseId": "%SRCROOT%",
-                        },
+                        "artifactLocation": artifact_locations[f.file],
                         "region": {
                             "startLine": max(f.line, 1),
                         },
@@ -230,16 +263,18 @@ def format_sarif(report: AuditReport) -> str:
                     }
                 },
                 "results": results,
-                "artifacts": list(
-                    {
-                        f.file: {"location": {"uri": f.file, "uriBaseId": "%SRCROOT%"}}
-                        for f in findings
+                "artifacts": [
+                    {"location": location}
+                    for location in {
+                        item["uri"]: item for item in artifact_locations.values()
                     }.values()
-                ),
+                ],
                 "invocations": [
                     {
                         "executionSuccessful": True,
-                        "toolExecutionNotifications": _build_notifications(report),
+                        "toolExecutionNotifications": _build_notifications(
+                            report, artifact_locations
+                        ),
                     }
                 ],
                 "properties": {
