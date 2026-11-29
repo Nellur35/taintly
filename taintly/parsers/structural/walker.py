@@ -467,7 +467,9 @@ class _Walker:
                 # AFTER the matching close brace (handling any
                 # nested flow containers via recursion), so the
                 # outer loop just reads that index.
-                yield from self._consume_flow(tokens, i)
+                # A malformed collection can misclassify later keys as its
+                # children. Publish its events only after the flow closes.
+                yield from tuple(self._consume_flow(tokens, i))
                 i = self._flow_end_idx
                 continue
 
@@ -902,6 +904,7 @@ class _Walker:
             base_key = None
 
         container = "sequence" if first.kind == TokenKind.FLOW_OPEN_SEQ else "mapping"
+        closer = TokenKind.FLOW_CLOSE_SEQ if container == "sequence" else TokenKind.FLOW_CLOSE_MAP
         self._stack.append(_Frame(key=base_key, indent=first.indent, container=container))
         my_frame = self._stack[-1]
         if container == "sequence" and self._include_merge_origins:
@@ -916,9 +919,13 @@ class _Walker:
 
         while i < len(tokens):
             t = tokens[i]
-            if t.kind in (TokenKind.FLOW_CLOSE_SEQ, TokenKind.FLOW_CLOSE_MAP):
+            if t.kind == TokenKind.EOF:
+                raise TokenizerError(first.line, f"unterminated YAML flow {container}")
+            if t.kind == closer:
                 i += 1
                 break
+            if t.kind in (TokenKind.FLOW_CLOSE_SEQ, TokenKind.FLOW_CLOSE_MAP):
+                raise TokenizerError(first.line, f"mismatched YAML flow {container} closer")
             if t.kind in (TokenKind.INDENT, TokenKind.COMMENT, TokenKind.FLOW_COMMA):
                 i += 1
                 continue

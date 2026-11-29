@@ -85,3 +85,54 @@ def test_sec8_omitted_ref_and_sha_pin_keep_existing_detection_boundary(
 
     assert finding.severity == Severity.HIGH
     assert _findings(tmp_path, "SEC8-GL-002", pinned_ref) == []
+
+
+def test_latest_image_rule_keeps_image_and_service_ownership(tmp_path: Path) -> None:
+    content = (
+        "default:\n"
+        "  image: alpine:3.20\n"
+        "build:\n"
+        "  image:\n"
+        "    name: registry.example:5000/team/base\n"
+        "  services: [postgres:latest]\n"
+        "  artifacts:\n"
+        "    name: scratch:latest\n"
+        "  script: |\n"
+        "    echo 'image: ubuntu:latest'\n"
+    )
+
+    (finding,) = _findings(tmp_path, "SEC8-GL-001", content)
+    assert finding.line == 5
+    assert "registry.example:5000/team/base" in finding.snippet
+    assert [finding.line for finding in _findings(tmp_path, "SEC3-GL-005", content)] == [2, 5, 6]
+
+
+def test_image_rules_accept_the_legacy_pages_job_owner(tmp_path: Path) -> None:
+    content = "pages:\n  pages: false\n  image: ubuntu:latest\n  script: echo ok\n"
+
+    for rule_id in ("SEC8-GL-001", "SEC3-GL-005"):
+        (finding,) = _findings(tmp_path, rule_id, content)
+        assert finding.line == 3
+        assert "ubuntu:latest" in finding.snippet
+
+
+def test_image_rules_keep_only_effective_merged_job_images(tmp_path: Path) -> None:
+    pinned = "alpine@sha256:" + "a" * 64
+    content = (
+        ".template: &base\n"
+        "  image: ubuntu:latest\n"
+        "inherited:\n"
+        "  <<: *base\n"
+        "  script: echo ok\n"
+        "override_before_merge:\n"
+        f"  image: {pinned}\n"
+        "  <<: *base\n"
+        "  script: echo ok\n"
+        "override_after_merge:\n"
+        "  <<: *base\n"
+        f"  image: {pinned}\n"
+        "  script: echo ok\n"
+    )
+
+    for rule_id in ("SEC8-GL-001", "SEC3-GL-005"):
+        assert [finding.line for finding in _findings(tmp_path, rule_id, content)] == [2, 4]
