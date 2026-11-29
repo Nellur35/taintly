@@ -2,10 +2,8 @@
 
 import re
 
-from taintly.gitlab_workflow_corpus import inspect_gitlab_include_refs
 from taintly.models import (
     ContextPattern,
-    IncompletePatternMatches,
     Platform,
     RegexPattern,
     Rule,
@@ -13,6 +11,7 @@ from taintly.models import (
 )
 from taintly.platform import gitlab_archived_check
 from taintly.rules.gitlab._image_refs import GitlabUnpinnedImagePattern
+from taintly.rules.gitlab._include_refs import _IncludeProjectMutableRefPattern
 
 # ---------------------------------------------------------------------------
 # SEC3-GL-008 — archived include:project detection (opt-in)
@@ -56,39 +55,6 @@ class ArchivedIncludeProjectPattern:
                 )
                 results.append((i + 1, snippet))
         return results
-
-
-class _IncludeProjectMutableRefPattern:
-    """Check the revision selector of each owned include:project item."""
-
-    def self_test_mutation_applicable(self, source: str, mutant: str, operator: str) -> bool:
-        # Removing the required separator from a block project entry makes
-        # it a plain scalar. Padding or editing a flow mapping is still tested.
-        return not (
-            operator == "whitespace_pad"
-            and mutant == source.replace(": ", ":")
-            and re.search(r"(?m)^include:\n[ \t]*-[ \t]+project: \S", source)
-        )
-
-    def check_with_filepath(
-        self, content: str, lines: list[str], filepath: str
-    ) -> list[tuple[int, str]]:
-        if not filepath.lower().endswith((".yml", ".yaml")):
-            return []
-        return self.check(content, lines)
-
-    def check(self, content: str, lines: list[str]) -> list[tuple[int, str]]:
-        refs, unresolved = inspect_gitlab_include_refs(".gitlab-ci.yml", content)
-        matches = [
-            (ref.line, lines[ref.line - 1].strip())
-            for ref in refs
-            if ref.is_unpinned_project and 0 < ref.line <= len(lines)
-        ]
-        if unresolved:
-            return IncompletePatternMatches(
-                matches, reason="GitLab project include revision could not be resolved"
-            )
-        return matches
 
 
 class _PoisonableCacheKeyPattern:

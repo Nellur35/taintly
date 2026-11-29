@@ -2046,6 +2046,28 @@ def _discovery_confidence(repo_path: str, platform: Platform, files: list[str]) 
     }
 
 
+def coalesce_gitlab_project_include_findings(findings: list[Finding]) -> list[Finding]:
+    """Prefer SEC3 for the same owned include after per-ID policy filters."""
+
+    def identity(finding: Finding) -> tuple[str, int, str, Severity, bool]:
+        return (
+            finding.file,
+            finding.line,
+            finding.snippet,
+            finding.severity,
+            finding.review_needed,
+        )
+
+    canonical = {identity(finding) for finding in findings if finding.rule_id == "SEC3-GL-002"}
+    if not canonical:
+        return findings
+    return [
+        finding
+        for finding in findings
+        if finding.rule_id != "SEC8-GL-002" or identity(finding) not in canonical
+    ]
+
+
 def coalesce_input_script_findings(findings: list[Finding]) -> list[Finding]:
     """Keep the JavaScript-specific claim for one shared input splice.
 
@@ -2340,7 +2362,9 @@ def scan_repo(
 
     Callers applying their own finding filters may set ``coalesce_overlaps``
     false, then call ``coalesce_input_script_findings`` after those filters
-    and before baseline creation, diffing, scoring or serialization.
+    and before baseline creation or diffing. Apply
+    ``coalesce_gitlab_project_include_findings`` after baseline processing,
+    before scoring or serialization, to retain both historical fingerprints.
     ``respect_inline_suppressions`` controls source-comment waivers separately
     for this scan, without changing configuration or semantic guard handling.
     """
@@ -2640,6 +2664,8 @@ def scan_repo(
         _apply_discovery_confidence(all_findings, discovery_conf)
         all_findings = _dedupe_supersedes(all_findings, platform_rules)
         if coalesce_overlaps:
+            if plat == Platform.GITLAB:
+                all_findings = coalesce_gitlab_project_include_findings(all_findings)
             all_findings = coalesce_input_script_findings(all_findings)
         source_errors: set[tuple[str, str, int, str]] = set()
         for f in _dedupe_project_scope(all_findings):

@@ -40,6 +40,7 @@ from .deployment_context import (
     load_deployment_context,
 )
 from .engine import (
+    coalesce_gitlab_project_include_findings,
     coalesce_input_script_findings,
     detect_platform,
     scan_file,
@@ -1454,7 +1455,7 @@ def main():
 
         report.findings = apply_config_ignores(report.findings, audit_config.ignores, args.path)
         report.filter_severity(effective_min_sev)
-        report.findings = coalesce_input_script_findings(report.findings)
+        report.findings = coalesce_gitlab_project_include_findings(report.findings)
         report.summarize()
         score_report = (
             compute_score(
@@ -1691,7 +1692,6 @@ def main():
         drift = detect_ref_drift(_resolve_current_refs(pre_diff_findings), baseline.resolved_refs)
         drift_findings = _build_drift_findings(drift, pre_diff_findings)
 
-        filtered = []
         for report in reports:
             new_findings, suppressed = apply_diff(report.findings, baseline, args.path)
             total_suppressed += suppressed
@@ -1706,7 +1706,6 @@ def main():
                 elif kind == "new_dependency":
                     f.title = "[NEW DEPENDENCY] " + f.title
             report.findings = new_findings
-            filtered.extend(new_findings)
 
         # Inject mutable-ref-repoint findings: genuinely new signal even though
         # the YAML is unchanged (the upstream code moved out from under the ref).
@@ -1720,9 +1719,17 @@ def main():
             for f in drift_findings:
                 gh_report.add(f)
             gh_report.summarize()
-            filtered.extend(drift_findings)
 
-        all_findings = filtered
+    # GitLab compatibility IDs share an observation but retain independent
+    # waivers and fingerprints. Collapse only the findings still reportable.
+    all_findings = []
+    for report in reports:
+        if report.platform == Platform.GITLAB.value:
+            report.findings = coalesce_gitlab_project_include_findings(report.findings)
+            report.summarize()
+        all_findings.extend(report.findings)
+
+    if baseline is not None:
         print(
             format_diff_summary(total_suppressed, len(all_findings), args.diff),
             file=sys.stderr,
