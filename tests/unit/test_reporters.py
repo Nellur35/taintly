@@ -16,6 +16,8 @@ from __future__ import annotations
 import csv
 import io
 import json
+import os
+import subprocess
 
 import pytest
 
@@ -144,6 +146,69 @@ def test_sarif_artifacts_deduplicated():
     assert len(uris) == len(set(uris)), (
         f"SARIF artifacts has {len(uris)} entries for {len(set(uris))} unique files — duplicates present"
     )
+
+
+@pytest.fixture
+def sarif_checkout(tmp_path):
+    root = tmp_path / "repo"
+    subprocess.run(["git", "init", "--quiet", str(root)], check=True, capture_output=True)
+    return root
+
+
+def test_sarif_repository_locations_are_portable(sarif_checkout):
+    root = sarif_checkout
+    inside = str(root / "ci files" / "job#test%.yml")
+    outside = str(root.parent / "repo-neighbor" / "external.yml")
+    report = AuditReport(repo_path=str(root), platform="gitlab")
+    for rule_id, filename in (("SEC10-GL-003", inside), ("ENGINE-ERR", inside), ("EXTERNAL", outside)):
+        report.add(
+            Finding(rule_id, Severity.LOW, "Sample", "Sample finding", filename, 10, "script:")
+        )
+
+    (run,) = json.loads(format_sarif(report))["runs"]
+    location = {"uri": "ci%20files/job%23test%25.yml", "uriBaseId": "%SRCROOT%"}
+    results = {
+        row["ruleId"]: row["locations"][0]["physicalLocation"]["artifactLocation"]
+        for row in run["results"]
+    }
+    assert results["SEC10-GL-003"] == results["ENGINE-ERR"] == location
+    assert results["EXTERNAL"]["uri"] == outside
+    notices = run["invocations"][0]["toolExecutionNotifications"]
+    assert notices[0]["locations"][0]["physicalLocation"]["artifactLocation"] == location
+    assert [artifact["location"] for artifact in run["artifacts"]].count(location) == 1
+    assert {finding.file for finding in report.findings} == {inside, outside}
+
+
+def test_sarif_deduplicates_rendered_artifact_locations(sarif_checkout):
+    report = AuditReport(repo_path=str(sarif_checkout), platform="gitlab")
+    for filename in (str(sarif_checkout / "job.yml"), "job.yml"):
+        report.add(Finding("SEC10-GL-003", Severity.LOW, "Sample", "Sample", filename, 1, "script:"))
+
+    (run,) = json.loads(format_sarif(report))["runs"]
+    assert len(run["results"]) == 2
+    assert run["artifacts"] == [{"location": {"uri": "job.yml", "uriBaseId": "%SRCROOT%"}}]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX filenames may contain non-UTF-8 bytes")
+def test_sarif_escapes_original_filename_bytes(sarif_checkout):
+    filename = sarif_checkout / os.fsdecode(b"job-\xff.yml")
+    filename.touch()
+    report = AuditReport(repo_path=str(sarif_checkout), platform="gitlab")
+    report.add(Finding("SEC10-GL-003", Severity.LOW, "Sample", "Sample", str(filename), 1, "script:"))
+
+    (run,) = json.loads(format_sarif(report))["runs"]
+    assert run["artifacts"][0]["location"]["uri"] == "job-%FF.yml"
+
+
+def test_sarif_preserves_paths_without_an_established_checkout(tmp_path):
+    file = str(tmp_path / "job.yml")
+    report = AuditReport(repo_path=str(tmp_path), platform="gitlab")
+    report.add(Finding("SEC10-GL-003", Severity.LOW, "Sample", "Sample", file, 1, "script:"))
+
+    (run,) = json.loads(format_sarif(report))["runs"]
+    result, = run["results"]
+    location = result["locations"][0]["physicalLocation"]["artifactLocation"]
+    assert location["uri"] == file
 
 
 def test_sarif_empty_report_is_valid_json(empty_report):

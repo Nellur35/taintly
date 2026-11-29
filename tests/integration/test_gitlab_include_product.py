@@ -361,3 +361,31 @@ def test_acquisition_diagnostic_redacts_token_shaped_ref(tmp_path, report_format
         assert token_marker not in stream
         assert "/templates/[REDACTED].yml" in stream
         assert "has no available file" in stream
+
+
+def test_sarif_nested_gitlab_scan_uses_checkout_source_paths(tmp_path):
+    subprocess.run(["git", "init", "--quiet", str(tmp_path)], check=True, capture_output=True)
+    scope = tmp_path / "components" / "app"
+    source = _write(
+        scope / ".gitlab-ci.yml",
+        "include:\n  - project: test/shared\n    ref: $SELECTOR\n    file: ci.yml\n"
+        "verify:\n  script: echo test\n",
+    )
+
+    result = _run(scope, "sarif")
+    assert result.returncode == 11
+    (run,) = json.loads(result.stdout)["runs"]
+    assert run["properties"]["coverage_status"] == "incomplete"
+    expected_uri = source.relative_to(tmp_path).as_posix()
+    notification, = run["invocations"][0]["toolExecutionNotifications"]
+    assert "include revision could not be resolved" in notification["message"]["text"]
+    location = notification["locations"][0]["physicalLocation"]["artifactLocation"]
+    assert location["uri"] == expected_uri
+
+    _write(source, source.read_text(encoding="utf-8").replace("$SELECTOR", "main"))
+    result = _run(scope, "sarif")
+    (run,) = json.loads(result.stdout)["runs"]
+    include, = (row for row in run["results"] if row["ruleId"] == "SEC3-GL-002")
+    location = include["locations"][0]["physicalLocation"]
+    assert location["artifactLocation"]["uri"] == expected_uri
+    assert location["region"]["startLine"] in {2, 3}
