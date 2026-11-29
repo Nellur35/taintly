@@ -656,13 +656,16 @@ class _ExecutionStructureCache:
 
     helper_identity: tuple[object, ...]
     entries: OrderedDict[str, _ExecutionStructure] = field(default_factory=OrderedDict)
+    retained_source_chars: int = 0
 
 
 _EXECUTION_STRUCTURE_CACHE: ContextVar[_ExecutionStructureCache | None] = ContextVar(
     "taintly_composer_execution_structure_cache", default=None
 )
-_EXECUTION_STRUCTURE_CACHE_LIMIT = 8
+_EXECUTION_STRUCTURE_CACHE_LIMIT = 128
 _EXECUTION_STRUCTURE_MAX_CONTENT_CHARS = 65_536
+# Preserve the previous maximum total source length (eight 65,536-character files).
+_EXECUTION_STRUCTURE_CACHE_MAX_SOURCE_CHARS = 512 * 1024
 
 
 def _execution_structure_helpers() -> tuple[object, ...]:
@@ -709,7 +712,8 @@ def _build_execution_structure(content: str) -> _ExecutionStructure:
 
 
 def _execution_structure(content: str) -> _ExecutionStructure:
-    if len(content) > _EXECUTION_STRUCTURE_MAX_CONTENT_CHARS:
+    content_chars = len(content)
+    if content_chars > _EXECUTION_STRUCTURE_MAX_CONTENT_CHARS:
         return _build_execution_structure(content)
     cache = _EXECUTION_STRUCTURE_CACHE.get()
     if cache is None:
@@ -727,9 +731,13 @@ def _execution_structure(content: str) -> _ExecutionStructure:
     structure = _build_execution_structure(content)
     if _execution_structure_helpers() == helpers:
         cache.entries[content] = structure
-        cache.entries.move_to_end(content)
-        while len(cache.entries) > _EXECUTION_STRUCTURE_CACHE_LIMIT:
-            cache.entries.popitem(last=False)
+        cache.retained_source_chars += content_chars
+        while (
+            len(cache.entries) > _EXECUTION_STRUCTURE_CACHE_LIMIT
+            or cache.retained_source_chars > _EXECUTION_STRUCTURE_CACHE_MAX_SOURCE_CHARS
+        ):
+            oldest, _ = cache.entries.popitem(last=False)
+            cache.retained_source_chars -= len(oldest)
     return structure
 
 
