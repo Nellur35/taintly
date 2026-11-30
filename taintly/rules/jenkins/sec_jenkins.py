@@ -27,6 +27,7 @@ from taintly.parsers.jenkinsfile.groovy_lex import Token, TokKind, tokenize
 from taintly.rules.jenkins.http_tls import HttpRequestTLSOptionPattern
 from taintly.rules.jenkins.library_annotation import LibraryAnnotationPinPattern
 from taintly.rules.jenkins.library_step import LibraryStepPinPattern
+from taintly.rules.jenkins.step_boolean_option import JenkinsStepBooleanOptionPattern
 
 
 class _GitCheckoutHttpPattern:
@@ -2602,11 +2603,13 @@ RULES: list[Rule] = [
             "produced by a specific build — an attacker who replaces an artifact "
             "between archiving and deployment cannot be detected through Jenkins logs."
         ),
-        pattern=SequencePattern(
-            pattern_a=r"\barchiveArtifacts\b",
-            absent_within=r"fingerprint\s*:\s*true",
-            lookahead_lines=5,
-            exclude=[r"^\s*//"],
+        pattern=JenkinsStepBooleanOptionPattern(
+            "archiveArtifacts",
+            "fingerprint",
+            label="artifact archive",
+            target=False,
+            required="artifacts",
+            allow_binding_lookup=True,
         ),
         remediation=(
             "Enable Jenkins fingerprinting so Jenkins records an MD5 of every "
