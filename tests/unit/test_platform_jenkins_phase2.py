@@ -229,6 +229,32 @@ def test_plat006_pattern_regex_matches_when_present():
     assert "cucumber-reports" in findings[0].title
 
 
+@pytest.mark.parametrize(
+    ("version", "affected"),
+    [
+        ("2140.v00e72b_047734", True),
+        ("2140.2142.v3836c98f1b_30", False),
+        ("2147.v8a_8d38668c72", True),
+        ("2148.v9d0c041b_a_13c", False),
+    ],
+)
+def test_plat006_preserves_exclusions_in_vendor_pattern(version: str, affected: bool) -> None:
+    # SECURITY-4429 excludes the patched 2140 maintenance build inside its
+    # published range. Keep just the two relevant affected alternatives.
+    warning = _sample_plugin_warning(
+        warn_id="SECURITY-4429",
+        plugin_name="configuration-as-code",
+        last="2147.v8a_8d38668c72",
+        pattern=r"(2140[.]v00e72b_047734|2147)(|[.-].+)",
+    )
+    client = StubClient(
+        plugins=[{"shortName": "configuration-as-code", "version": version, "active": True}],
+        external={_FEED_URL: [warning]},
+    )
+    findings = check_plugin_advisories(INSTANCE, client)
+    assert [finding.rule_id for finding in findings] == (["PLAT-JK-006"] if affected else [])
+
+
 def test_plat006_skips_core_warnings():
     """``type: core`` entries are out of scope — covered by a separate
     follow-up rule (instance version vs core advisory)."""
