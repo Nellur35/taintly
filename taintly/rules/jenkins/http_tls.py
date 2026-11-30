@@ -3,18 +3,13 @@
 from itertools import pairwise
 
 from taintly.models import _MAX_SAFE_TEXT_LEN, IncompletePatternMatches
+from taintly.parsers.jenkinsfile.call_tokens import command_argument_end, matching_delimiters
 from taintly.parsers.jenkinsfile.groovy_lex import Token, TokKind, tokenize
 
 _STEP = "httpRequest"
 _OPTION = "ignoreSslErrors"
 _MAX_CALLS = 256
 _MAX_ARGUMENT_TOKENS = 4096
-_CLOSE = {
-    TokKind.LPAREN: TokKind.RPAREN,
-    TokKind.LBRACKET: TokKind.RBRACKET,
-    TokKind.LBRACE: TokKind.RBRACE,
-}
-_ENDS = {TokKind.SEMI, TokKind.RBRACE, TokKind.EOF}
 _RECEIVER_HOOKS = {
     "metaClass",
     "getMetaClass",
@@ -34,32 +29,11 @@ _RECEIVER_HOOKS = {
 }
 
 
-def _pairs(tokens: list[Token]) -> dict[int, int] | None:
-    stack: list[tuple[TokKind, int]] = []
-    pairs: dict[int, int] = {}
-    for i, token in enumerate(tokens):
-        if token.kind in _CLOSE:
-            stack.append((_CLOSE[token.kind], i))
-        elif token.kind in _CLOSE.values():
-            if not stack or stack[-1][0] != token.kind:
-                return None
-            pairs[stack.pop()[1]] = i
-    return None if stack else pairs
-
-
 def _command_end(tokens: list[Token], start: int, pairs: dict[int, int]) -> int:
-    i = start
-    while tokens[i].kind not in _ENDS:
-        if i - start >= _MAX_ARGUMENT_TOKENS:
-            raise ValueError("Jenkins HTTP Request arguments exceed analysis limit")
-        if tokens[i].kind == TokKind.NEWLINE:
-            if tokens[i - 1].value != ",":
-                return i
-            while tokens[i].kind == TokKind.NEWLINE:
-                i += 1
-            continue
-        i = pairs.get(i, i) + 1
-    return i
+    end = command_argument_end(tokens, start, pairs, _MAX_ARGUMENT_TOKENS)
+    if end is None:
+        raise ValueError("Jenkins HTTP Request arguments exceed analysis limit")
+    return end
 
 
 def _option(
@@ -203,7 +177,7 @@ class HttpRequestTLSOptionPattern:
         ]
         if not named and not gaps and not computed:
             return []
-        pairs = _pairs(tokens)
+        pairs = matching_delimiters(tokens)
         if pairs is None or any(t.unterminated for t in tokens):
             return IncompletePatternMatches(
                 [], reason="Jenkins HTTP Request source has unbalanced Groovy"
