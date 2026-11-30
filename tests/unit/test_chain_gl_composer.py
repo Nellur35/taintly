@@ -54,15 +54,27 @@ deploy-prod:
 """
 
 
-def test_chain_gl_101_fires_on_tp(tmp_path: Path) -> None:
-    _write_entry(tmp_path, _TP_CHAIN_101)
+@pytest.mark.parametrize(
+    "command",
+    [
+        "docker push",
+        "docker image push",
+        "docker image push --platform linux/amd64",
+        "docker image push --platform=linux/amd64",
+        "docker image push --",
+        "docker image push $PUSH_OPTIONS",
+    ],
+)
+def test_chain_gl_101_fires_on_tp(tmp_path: Path, command: str) -> None:
+    pipeline = _TP_CHAIN_101.replace("docker push", command)
+    _write_entry(tmp_path, pipeline)
     findings = _chain_findings(tmp_path, "CHAIN-GL-101")
     assert len(findings) == 1
     f = findings[0]
     assert f.severity.value == "HIGH"
     assert f.review_needed
     assert f.origin == "cross-workflow"
-    assert "docker push" in _TP_CHAIN_101.splitlines()[f.line - 1]
+    assert command in pipeline.splitlines()[f.line - 1]
     assert any(
         "AWS_TOKEN" in note and "write grants are unverified" in note for note in f.context_notes
     )
@@ -121,7 +133,15 @@ def test_chain_gl_101_does_not_borrow_sibling_oidc(tmp_path: Path) -> None:
     "replacement",
     [
         '    - echo "docker push image"',
+        "    - docker push",
+        "    - docker image push",
+        "    - docker image push --quiet",
+        "    - docker image push --platform linux/amd64",
+        '    - docker image push ""',
+        "    - docker image push first second",
         "    - docker push --help",
+        "    - docker image push --help",
+        "    - docker image ls registry.example.com/app",
         "    - |\n      cat <<EOF\n      docker push image\n      EOF",
     ],
 )
@@ -205,11 +225,13 @@ preview:
 """
 
 
-def test_chain_gl_101_registry_publication_without_oidc(tmp_path: Path) -> None:
-    _write_entry(tmp_path, _MR_IMAGE_PUBLISH)
+@pytest.mark.parametrize("command", ["docker push", "docker image push"])
+def test_chain_gl_101_registry_publication_without_oidc(tmp_path: Path, command: str) -> None:
+    pipeline = _MR_IMAGE_PUBLISH.replace("docker push", command)
+    _write_entry(tmp_path, pipeline)
     (finding,) = _chain_findings(tmp_path, "CHAIN-GL-101")
     assert finding.review_needed
-    assert "docker push" in _MR_IMAGE_PUBLISH.splitlines()[finding.line - 1]
+    assert command in pipeline.splitlines()[finding.line - 1]
     evidence = " ".join(finding.context_notes)
     assert "CI_REGISTRY_PASSWORD" in evidence and "preview/Containerfile" in evidence
     assert "Actual checkout, granted access" in evidence

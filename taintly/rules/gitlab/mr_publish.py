@@ -19,9 +19,10 @@ _EXPLICIT_MR = re.compile(
     r"\$CI_PIPELINE_SOURCE\s*==\s*(?:'merge_request_event'|\"merge_request_event\")"
 )
 _RULE_REFERENCE = re.compile(r"!reference[ \t]+\[([.][A-Za-z0-9_.-]+),[ \t]*rules\]")
+_DOCKER_PUSH_PREFIXES = (("docker", "push"), ("docker", "image", "push"))
+_DOCKER_PUSH_FLAGS = {"-a", "--all-tags", "-q", "--quiet", "--disable-content-trust", "--platform"}
 _PUBLICATION = frozenset(
     {
-        ("docker", "push"),
         ("kubectl", "apply"),
         ("helm", "upgrade"),
         ("npm", "publish"),
@@ -40,7 +41,9 @@ _IMAGE_ASSIGN = re.compile(r'IMAGE="\$\{CI_REGISTRY_IMAGE\}/([a-z0-9][a-z0-9_.-]
 _BUILD = re.compile(
     r'docker build -t "\$\{IMAGE\}:\$\{TAG\}" -f (' + _PATH + r") (?:\.|" + _PATH + r")"
 )
-_PUSH = 'docker push "${IMAGE}:${TAG}"'
+_REGISTRY_PUSH_COMMANDS = frozenset(
+    " ".join(prefix) + ' "${IMAGE}:${TAG}"' for prefix in _DOCKER_PUSH_PREFIXES
+)
 _MANIFEST_CHECK = 'if docker manifest inspect "${IMAGE}:${TAG}" >/dev/null 2>&1; then'
 _MANIFEST_EXISTS = 'echo "${IMAGE}:${TAG} already exists"'
 _REGISTRY_BINDINGS = {
@@ -377,6 +380,29 @@ def _local_rules(
 _SIMPLE_EXPANSION = re.compile(r"\$(?:[A-Za-z_][A-Za-z_0-9]*|\{[A-Za-z_][A-Za-z_0-9]*\})")
 
 
+def _docker_push_has_target(arguments: list[str]) -> bool:
+    """Reject missing and extra targets when the option arity is known."""
+    if any(any(char in argument for char in "$*?[{") for argument in arguments):
+        # Shell expansion can change the number of arguments.
+        return True
+    operands: list[str] = []
+    remaining = iter(arguments)
+    for argument in remaining:
+        if argument == "--":
+            operands.extend(remaining)
+            break
+        if argument == "--platform":
+            next(remaining, None)
+        elif argument.partition("=")[0] in _DOCKER_PUSH_FLAGS:
+            continue
+        elif argument.startswith("-"):
+            # Unknown options may take a value. Keep the existing review.
+            return True
+        else:
+            operands.append(argument)
+    return len(operands) == 1 and bool(operands[0])
+
+
 def _direct_publish(commands: list[Event], lines: list[str]) -> int | None:
     for event in commands:
         text = command_text(event, lines)
@@ -392,8 +418,17 @@ def _direct_publish(commands: list[Event], lines: list[str]) -> int | None:
             argv = list(lexer)
         except ValueError:
             continue
+        docker_prefix = next(
+            (prefix for prefix in _DOCKER_PUSH_PREFIXES if tuple(argv[: len(prefix)]) == prefix),
+            None,
+        )
+        publication = (
+            _docker_push_has_target(argv[len(docker_prefix) :])
+            if docker_prefix is not None
+            else tuple(argv[:2]) in _PUBLICATION
+        )
         if (
-            tuple(argv[:2]) in _PUBLICATION
+            publication
             and not any(set(word) & set("();|&<>") for word in argv)
             and not _NOOP.intersection(argv)
             and not any(arg.split("=", 1)[0] in _NOOP | {"--dry-run"} for arg in argv[2:])
@@ -432,7 +467,7 @@ def _registry_path(job: str, commands: list[Event], lines: list[str]) -> Registr
         build_line, push_line = (event.line for event in tail)
         build, push = (command_text(event, lines) or "" for event in tail)
     build_match = _BUILD.fullmatch(build)
-    if push == _PUSH and build_match and build_match[1] == tag_match[1]:
+    if push in _REGISTRY_PUSH_COMMANDS and build_match and build_match[1] == tag_match[1]:
         return RegistryPath(
             job,
             login.line,
