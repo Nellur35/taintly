@@ -26,6 +26,7 @@ from taintly.models import (
 from taintly.parsers.jenkinsfile.groovy_lex import Token, TokKind, tokenize
 from taintly.rules.jenkins.http_tls import HttpRequestTLSOptionPattern
 from taintly.rules.jenkins.library_annotation import LibraryAnnotationPinPattern
+from taintly.rules.jenkins.library_step import LibraryStepPinPattern
 
 
 class _GitCheckoutHttpPattern:
@@ -1143,29 +1144,19 @@ RULES: list[Rule] = [
     # =========================================================================
     Rule(
         id="SEC3-JK-007",
-        title="Shared library loaded via library() step without commit-SHA pinning",
+        title="Jenkins library() requests a version without a source-visible commit pin",
         severity=Severity.HIGH,
         platform=Platform.JENKINS,
         owasp_cicd="CICD-SEC-3",
         finding_family="Mutable dependency references",
         description=(
-            "A Jenkins shared library is loaded with the runtime ``library`` "
-            "step against a mutable ref — a branch (``@main``), a tag "
-            "(``@v1.2``), the configured default version (no ``@`` at all), "
-            "or a parameter-interpolated ref (``@${params.VERSION}``). "
-            "Unlike the ``@Library`` annotation (SEC3-JK-001), the "
-            "``library`` step resolves at runtime, so the library code can "
-            "change between builds; a parameter-interpolated version is the "
-            "CVE-2022-29047 class, where a build parameter selects which "
-            "library revision (and thus which code) runs on the controller. "
-            "Shared-library code executes with the pipeline's full trust."
+            "The visible runtime library request does not give an explicit full commit "
+            "SHA. A branch or tag can move between builds. When the request omits a "
+            "version or uses an expression, Jenkins can select the version at runtime. "
+            "The source does not establish the selected revision, retrieval policy or "
+            "whether the loaded library is trusted."
         ),
-        pattern=RegexPattern(
-            # ``library 'x@ref'`` (command syntax) or ``library('x@ref')``
-            # (method syntax).  Fires on any non-SHA ref, like SEC3-JK-001.
-            match=r"\blibrary\s*\(?\s*['\"][\w.\-/]+",
-            exclude=[r"^\s*//", r"^\s*\*", r"@[a-fA-F0-9]{40}\b"],
-        ),
+        pattern=LibraryStepPinPattern(),
         remediation=(
             "Pin the library step to a full commit SHA, and never derive "
             "the ref from a build parameter:\n\n"
@@ -1196,12 +1187,10 @@ RULES: list[Rule] = [
         ],
         stride=["T"],
         threat_narrative=(
-            "The ``library`` step resolves its ref at build time. On a "
-            "mutable ref, any push to the library repo changes what runs on "
-            "the controller; with a parameter-interpolated ref, anyone who "
-            "can set the build parameter (a parameterized build, an API "
-            "trigger) chooses the library revision — arbitrary trusted-code "
-            "execution on the Jenkins controller."
+            "A changed branch or tag can change which code the build loads. "
+            "Review who controls the requested version and the source repository. "
+            "Use controller and build records to establish the selected revision "
+            "and whether that code ran inside the sandbox."
         ),
         confidence="high",
     ),
