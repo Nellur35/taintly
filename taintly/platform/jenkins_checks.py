@@ -378,27 +378,16 @@ def _version_matches_warning_entry(installed: str, entry: dict[str, Any]) -> boo
     """Return True when ``installed`` falls in the warning entry's
     affected version range.
 
-    Tries ``pattern`` (regex) first — the most precise; the published
-    feed uses regex patterns to encode complex range-and-exclusion
-    rules. Falls back to ``firstVersion`` / ``lastVersion`` tuple
-    comparison when ``pattern`` is absent or unparseable.
-
-    Conservative bias: matches when uncertain. Better to surface a
-    finding the user can verify against the linked advisory than to
-    silently miss a CVE.
+    Jenkins applies a full match to the feed's pattern, which can
+    exclude patched versions within the displayed version range.
+    Keep the bounds fallback for entries without a usable pattern.
     """
     import re
 
     pattern = entry.get("pattern")
     if pattern:
         try:
-            # The feed's patterns anchor implicitly at start (they're
-            # used with Java's Pattern.matches semantics). Match from
-            # start, allow trailing.
-            if re.match(pattern + r"$", installed):
-                return True
-            if re.match(pattern + r"(?:\s|$)", installed):
-                return True
+            return re.fullmatch(pattern, installed) is not None
         except re.error:
             # Bad regex in the feed — fall through to bound check.
             pass
