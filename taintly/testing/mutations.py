@@ -21,7 +21,7 @@ def mutate_whitespace_pad(sample: str) -> list[str]:
         m
         for m in mutations
         if m != sample
-        and not _invalidates_actions_guard(sample, m, allow_guard_loss=True)
+        and not _invalidates_actions_expression(sample, m, allow_guard_loss=True)
         and not _invalidates_supported_uses_mapping(sample, m)
         and not _invalidates_supported_condition_mapping(sample, m)
     ]
@@ -105,7 +105,7 @@ def mutate_quote_swap(sample: str) -> list[str]:
         # not be scored as a false negative.
         if mutated.count('"') % 2 != 0 or mutated.count("'") % 2 != 0:
             continue
-        if _invalidates_actions_guard(sample, mutated):
+        if _invalidates_actions_expression(sample, mutated, include_depth_input=True):
             continue
         from taintly.testing._quote_semantics import invalidates_owned_printf_expansion
 
@@ -115,14 +115,18 @@ def mutate_quote_swap(sample: str) -> list[str]:
     return mutations
 
 
-def _invalidates_actions_guard(
-    original: str, mutated: str, *, allow_guard_loss: bool = False
+def _invalidates_actions_expression(
+    original: str,
+    mutated: str,
+    *,
+    allow_guard_loss: bool = False,
+    include_depth_input: bool = False,
 ) -> bool:
-    """Reject only a proved valid-to-invalid Actions guard transformation."""
-    from taintly.parsers.gha_expr import ExprSyntaxError, parse
+    """Reject only a proved valid-to-invalid Actions guard or checkout input transformation."""
+    from taintly.parsers.gha_expr import ExprSyntaxError, iter_expression_bodies, parse
     from taintly.parsers.structural import EventKind, walk_workflow
 
-    def guards(source: str) -> dict[tuple[object, ...], str] | None:
+    def expressions(source: str) -> dict[tuple[object, ...], str] | None:
         result: dict[tuple[object, ...], str] = {}
         keys: set[tuple[object, ...]] = set()
         for leaf in walk_workflow(
@@ -136,21 +140,31 @@ def _invalidates_actions_guard(
                 keys.add(leaf.path)
             path = leaf.path
             if (
-                leaf.kind is EventKind.LEAF_SCALAR
-                and leaf.value is not None
-                and path[:1] == ("jobs",)
-                and path[-1:] == ("if",)
-                and len(path) in {3, 5}
-                and isinstance(path[1], str)
-                and (len(path) == 3 or (path[2] == "steps" and isinstance(path[3], int)))
+                leaf.kind is not EventKind.LEAF_SCALAR
+                or leaf.value is None
+                or len(path) < 3
+                or path[0] != "jobs"
+                or not isinstance(path[1], str)
             ):
+                continue
+            job_step = len(path) >= 5 and path[2] == "steps" and isinstance(path[3], int)
+            is_guard = path[-1] == "if" and (len(path) == 3 or (len(path) == 5 and job_step))
+            is_depth_input = (
+                include_depth_input and job_step and path[4:] == ("with", "fetch-depth")
+            )
+            if is_guard or is_depth_input:
                 value = leaf.value.strip()
                 if value.startswith("${{") and value.endswith("}}"):
-                    value = value[3:-2].strip()
+                    body = value[3:-2]
+                    if is_depth_input and list(iter_expression_bodies(value)) != [body]:
+                        continue
+                    value = body.strip()
+                elif is_depth_input:
+                    continue
                 result[path] = value
         return result
 
-    before, after = guards(original), guards(mutated)
+    before, after = expressions(original), expressions(mutated)
     if before is None or after is None:
         return False
     if before.keys() != after.keys():
