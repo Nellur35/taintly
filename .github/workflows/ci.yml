@@ -169,6 +169,9 @@ jobs:
         # Hash-pinned install — see the lint job for the rationale.
         run: pip install --require-hashes -r requirements-dev.lock
 
+      - name: Check development lock alignment
+        run: python scripts/check_dev_lock.py
+
       - name: Run mypy
         run: mypy --python-version ${{ matrix.python-version }}
 
@@ -452,6 +455,9 @@ jobs:
         # lets pip replace itself. (Linux runners ship the lock's pip version, so
         # bare ``pip install`` there doesn't trip it.)
         run: python -m pip install --require-hashes -r requirements-dev.lock
+
+      - name: Check development lock alignment
+        run: python scripts/check_dev_lock.py
 
       - name: Unit + integration + evasion tests
         # No coverage gate on Windows — the Linux job already enforces
