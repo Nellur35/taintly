@@ -36,7 +36,7 @@ pytest-xdist
 # Security floor for the dev/CI dependency stack; no runtime dependency.
 urllib3>=2.8.0
 msgpack>=1.2.3
-certifi>=2026.10.19
+certifi>=2026.11.20
 
 # The security audit toolchain uses filelock through CacheControl.
 # The fixes for GHSA-69hj-f68j-2879 and GHSA-8mx5-7m5m-r77g require 4.2.1+.
