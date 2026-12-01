@@ -56,6 +56,18 @@ _SHELL_USE_PROFILE_CACHE: ContextVar[dict[tuple[str, str, int], object] | None] 
 _GITLAB_SHELL_PROFILE_CACHE: ContextVar[dict[tuple[str, str, str], object] | None] = ContextVar(
     "taintly_gitlab_shell_profile_cache", default=None
 )
+
+
+@dataclass
+class _GroovyCommentView:
+    # Detaching the dictionary also closes copies of the context on exit.
+    cache: dict[str, str] | None = field(default_factory=dict)
+
+
+_GROOVY_COMMENT_VIEW: ContextVar[_GroovyCommentView | None] = ContextVar(
+    "taintly_groovy_comment_view", default=None
+)
+_MAX_GROOVY_VIEW_CHARS = 65_536
 _DEFER_CONTEXT_REGEX: ContextVar[bool] = ContextVar("taintly_defer_context_regex", default=False)
 
 
@@ -110,7 +122,7 @@ class scan_session:
     Outside the session, _safe_search falls back to its own
     swap-and-restore path so ad-hoc callers still get correctness.
 
-    Job-segment reuse is scoped to this same context so parsing results do
+    Job segmentation and Groovy comment views are scoped to this context and do
     not retain workflow contents after the file's rule loop completes.
 
     The SIGALRM timeout optimization is a no-op off POSIX main-thread; the
@@ -123,6 +135,8 @@ class scan_session:
         self._job_segment_content_cache_token = _JOB_SEGMENT_CONTENT_CACHE.set({})
         self._shell_use_profile_cache_token = _SHELL_USE_PROFILE_CACHE.set({})
         self._gitlab_shell_profile_cache_token = _GITLAB_SHELL_PROFILE_CACHE.set({})
+        self._groovy_comment_view = _GroovyCommentView()
+        self._groovy_comment_view_token = _GROOVY_COMMENT_VIEW.set(self._groovy_comment_view)
         if os.name != "posix":
             return self
         try:
@@ -138,6 +152,8 @@ class scan_session:
                 signal.alarm(0)  # type: ignore[attr-defined,unused-ignore]
                 signal.signal(signal.SIGALRM, self._old_handler)  # type: ignore[attr-defined,unused-ignore]
         finally:
+            self._groovy_comment_view.cache = None
+            _GROOVY_COMMENT_VIEW.reset(self._groovy_comment_view_token)
             _GITLAB_SHELL_PROFILE_CACHE.reset(self._gitlab_shell_profile_cache_token)
             _SHELL_USE_PROFILE_CACHE.reset(self._shell_use_profile_cache_token)
             _JOB_SEGMENT_CONTENT_CACHE.reset(self._job_segment_content_cache_token)
@@ -461,9 +477,7 @@ class RegexPattern:
             skip |= _gitlab_legacy_condition_lines(content, lines)
         if self.github_with_env_block_aware:
             skip = skip | _github_with_env_body_lines(lines)
-        scan_lines = (
-            _strip_groovy_comments(content).splitlines() if self.groovy_comment_aware else lines
-        )
+        scan_lines = _groovy_code_view(content).splitlines() if self.groovy_comment_aware else lines
         results = []
         for i, line in enumerate(scan_lines):
             if i in skip:
@@ -484,6 +498,21 @@ _QUOTED_HEREDOC_OPENER = re.compile(
     # (tab-stripping variant <<-).
     r"<<-?\s*(?:'(\w+)'|\"(\w+)\"|\\(\w+))"
 )
+
+
+def _groovy_code_view(content: str) -> str:
+    """Reuse one comment-stripped source during its rule evaluation."""
+    scope = _GROOVY_COMMENT_VIEW.get()
+    view = scope.cache if scope is not None else None
+    if view is None or len(content) > _MAX_GROOVY_VIEW_CHARS:
+        return _strip_groovy_comments(content)
+    cached = view.get(content)
+    if cached is not None:
+        return cached
+    stripped = _strip_groovy_comments(content)
+    view.clear()
+    view[content] = stripped
+    return stripped
 
 
 def _strip_groovy_comments(content: str) -> str:
@@ -1539,7 +1568,7 @@ class ContextPattern:
         # original ``lines`` — the existing ``exclude`` patterns cover
         # leading-comment anchor matches.
         gated_content = (
-            _strip_groovy_comments(content) if self._platform is Platform.JENKINS else content
+            _groovy_code_view(content) if self._platform is Platform.JENKINS else content
         )
         if not self._requires_hit(gated_content):
             return []
@@ -1682,9 +1711,7 @@ class SequencePattern:
     # that matched ``self.pattern_a``.  The absent_within window
     # extends beyond it but is not cited.
     def check(self, content: str, lines: list[str]) -> list[tuple[int, str]]:
-        scan_lines = (
-            _strip_groovy_comments(content).splitlines() if self.groovy_comment_aware else lines
-        )
+        scan_lines = _groovy_code_view(content).splitlines() if self.groovy_comment_aware else lines
         results = []
         for i, line in enumerate(scan_lines):
             if any(_safe_search(ex, line) for ex in self._excludes):
