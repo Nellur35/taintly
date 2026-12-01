@@ -25,7 +25,9 @@ mypy==2.1.0
 hypothesis==6.155.2
 bandit==1.9.4
 pip==26.2
-pip-audit==2.10.0
+# The patched filelock release requires Python 3.11 or newer.
+# The dependency audit job runs on Python 3.12.
+pip-audit==2.10.0; python_version >= "3.11"
 pytest
 pytest-timeout
 pytest-cov
@@ -36,8 +38,6 @@ urllib3>=2.8.0
 msgpack>=1.2.3
 certifi>=2026.10.19
 
-# filelock 3.20.4–4.2.0 has newly published local-file attacks. Its patched
-# 4.2.1+ line requires Python 3.11, so keep the last unaffected 3.20.3 on
-# the supported Python 3.10 CI leg and use the patched line elsewhere.
-filelock==3.20.3; python_version < "3.11"
+# The security audit toolchain uses filelock through CacheControl.
+# The fixes for GHSA-69hj-f68j-2879 and GHSA-8mx5-7m5m-r77g require 4.2.1+.
 filelock>=4.2.1; python_version >= "3.11"
