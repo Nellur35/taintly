@@ -28,7 +28,9 @@ comment boundaries are handled identically to the regex fallback.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import dataclass
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, replace
 from enum import Enum
 
 
@@ -116,13 +118,65 @@ _IDENT_CONT = _IDENT_START | set("0123456789")
 _INTERP_QUOTES = frozenset({QUOTE_DOUBLE, QUOTE_TRIPLE_DOUBLE, QUOTE_SLASHY, QUOTE_DOLLAR_SLASHY})
 
 
+_TOKEN_CACHE_MAX_CHARS = 65_536
+_TOKEN_CACHE_MAX_TOKENS = 8_192
+
+
+@dataclass
+class _TokenSession:
+    cached: tuple[str, tuple[Token, ...]] | None = None
+    closed: bool = False
+
+
+_token_session: ContextVar[_TokenSession | None] = ContextVar("groovy_token_session", default=None)
+
+
+@contextmanager
+def tokenize_session() -> Iterator[None]:
+    """Reuse the most recent complete Groovy token stream within one file scan."""
+    session = _TokenSession()
+    previous = _token_session.set(session)
+    try:
+        yield
+    finally:
+        session.closed = True
+        session.cached = None
+        _token_session.reset(previous)
+
+
+def _snapshot_token(token: Token) -> Token:
+    if token.interpolations is None:
+        return token
+    return replace(token, interpolations=token.interpolations.copy())
+
+
 def tokenize(content: str) -> Iterator[Token]:
     """Yield :class:`Token` records for ``content``.
 
     Never raises.  Always terminates with an EOF token.  Unrecognised
     bytes are emitted as opaque ``OP`` tokens.
     """
-    yield from _Tokenizer(content).run()
+    session = _token_session.get()
+    if session is None or session.closed or len(content) > _TOKEN_CACHE_MAX_CHARS:
+        yield from _Tokenizer(content).run()
+        return
+
+    cached = session.cached
+    if cached is not None and cached[0] == content:
+        for token in cached[1]:
+            yield _snapshot_token(token)
+        return
+
+    pending: list[Token] | None = []
+    for token in _Tokenizer(content).run():
+        if pending is not None:
+            if session.closed or len(pending) >= _TOKEN_CACHE_MAX_TOKENS:
+                pending = None
+            else:
+                pending.append(_snapshot_token(token))
+                if token.kind is TokKind.EOF:
+                    session.cached = (content, tuple(pending))
+        yield token
 
 
 class _Tokenizer:
