@@ -15,9 +15,15 @@ patterns) untouched.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from textwrap import dedent
+from threading import Barrier
 
-from taintly.models import Platform, _strip_groovy_comments
+import pytest
+
+from taintly import models
+from taintly.models import Platform, _groovy_code_view, _strip_groovy_comments, scan_session
 from taintly.rules.registry import load_rules_for_platform
 
 
@@ -220,3 +226,65 @@ def test_strip_does_not_apply_to_github_rules():
     assert pat.check(workflow_with_js, lines) == [], (
         "Jenkins-bound should strip the JS comment from the gating content"
     )
+
+def test_comment_view_is_bounded_to_active_evaluation(monkeypatch):
+    calls = []
+
+    def counted_strip(content):
+        calls.append(content)
+        return _strip_groovy_comments(content)
+
+    monkeypatch.setattr(models, "_strip_groovy_comments", counted_strip)
+    original = "stage('old') // first"
+    replacement = "stage('new') // second"
+    with scan_session():
+        assert _groovy_code_view(original) == "stage('old')" + " " * 9
+        assert _groovy_code_view(original) == _strip_groovy_comments(original)
+        assert calls == [original]
+        assert _groovy_code_view(replacement) == _strip_groovy_comments(replacement)
+        assert _groovy_code_view(original) == _strip_groovy_comments(original)
+        assert calls == [original, replacement, original]
+
+        too_large = "//" + "x" * models._MAX_GROOVY_VIEW_CHARS
+        expected = " " * len(too_large)
+        assert _groovy_code_view(too_large) == expected
+        assert _groovy_code_view(too_large) == expected
+        assert _groovy_code_view(original) == _strip_groovy_comments(original)
+        assert calls == [original, replacement, original, too_large, too_large]
+
+    assert _groovy_code_view(original) == _strip_groovy_comments(original)
+    assert calls[-2:] == [too_large, original]
+
+
+def test_comment_view_releases_contents_on_exception():
+    with pytest.raises(ValueError, match="stop"):
+        with scan_session():
+            _groovy_code_view("stage('test') // private source")
+            copied_context = copy_context()
+            raise ValueError("stop")
+
+    assert models._GROOVY_COMMENT_VIEW.get() is None
+    closed_view = copied_context.run(models._GROOVY_COMMENT_VIEW.get)
+    assert closed_view is not None and closed_view.cache is None
+    source = "stage('different') // ordinary context reuse"
+    assert copied_context.run(_groovy_code_view, source) == _strip_groovy_comments(source)
+    assert closed_view.cache is None
+
+
+def test_parallel_comment_views_keep_separate_content():
+    barrier = Barrier(2, timeout=5)
+
+    def check(content):
+        with scan_session():
+            expected = _strip_groovy_comments(content)
+            assert _groovy_code_view(content) == expected
+            barrier.wait()
+            view = models._GROOVY_COMMENT_VIEW.get()
+            assert view is not None and view.cache == {content: expected}
+            assert _groovy_code_view(content) == expected
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        future_a = executor.submit(check, "stage('a') // first")
+        future_b = executor.submit(check, "stage('b') // second")
+        future_a.result()
+        future_b.result()
