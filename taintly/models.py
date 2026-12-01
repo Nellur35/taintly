@@ -68,6 +68,21 @@ _GROOVY_COMMENT_VIEW: ContextVar[_GroovyCommentView | None] = ContextVar(
     "taintly_groovy_comment_view", default=None
 )
 _MAX_GROOVY_VIEW_CHARS = 65_536
+
+
+@dataclass
+class _CommentExclusionView:
+    results: dict[str, bool] | None = field(default_factory=dict)
+
+
+_COMMENT_EXCLUSION_VIEW: ContextVar[_CommentExclusionView | None] = ContextVar(
+    "taintly_comment_exclusion_view", default=None
+)
+_LINE_COMMENT_PATTERN = re.compile(r"^\s*#")
+_MAX_COMMENT_EXCLUSION_ENTRIES = 512
+_MAX_COMMENT_EXCLUSION_LINE_CHARS = 512
+
+
 _DEFER_CONTEXT_REGEX: ContextVar[bool] = ContextVar("taintly_defer_context_regex", default=False)
 
 
@@ -137,6 +152,10 @@ class scan_session:
         self._gitlab_shell_profile_cache_token = _GITLAB_SHELL_PROFILE_CACHE.set({})
         self._groovy_comment_view = _GroovyCommentView()
         self._groovy_comment_view_token = _GROOVY_COMMENT_VIEW.set(self._groovy_comment_view)
+        self._comment_exclusion_view = _CommentExclusionView()
+        self._comment_exclusion_view_token = _COMMENT_EXCLUSION_VIEW.set(
+            self._comment_exclusion_view
+        )
         if os.name != "posix":
             return self
         try:
@@ -152,6 +171,8 @@ class scan_session:
                 signal.alarm(0)  # type: ignore[attr-defined,unused-ignore]
                 signal.signal(signal.SIGALRM, self._old_handler)  # type: ignore[attr-defined,unused-ignore]
         finally:
+            self._comment_exclusion_view.results = None
+            _COMMENT_EXCLUSION_VIEW.reset(self._comment_exclusion_view_token)
             self._groovy_comment_view.cache = None
             _GROOVY_COMMENT_VIEW.reset(self._groovy_comment_view_token)
             _GITLAB_SHELL_PROFILE_CACHE.reset(self._gitlab_shell_profile_cache_token)
@@ -462,6 +483,10 @@ class RegexPattern:
         self._compiled = re.compile(self.match)
         self._excludes = [re.compile(e) for e in self.exclude]
         self._mapping_excludes = [re.compile(e) for e in self.gitlab_mapping_exclude]
+        self._leading_comment_exclusion = self._excludes[:1] == [_LINE_COMMENT_PATTERN]
+        self._other_excludes = (
+            self._excludes[1:] if self._leading_comment_exclusion else self._excludes
+        )
 
     # CONTRACT: returns (line_num, snippet) where snippet is
     # ``lines[line_num-1].strip()`` — the line whose contents matched
@@ -478,14 +503,33 @@ class RegexPattern:
         if self.github_with_env_block_aware:
             skip = skip | _github_with_env_body_lines(lines)
         scan_lines = _groovy_code_view(content).splitlines() if self.groovy_comment_aware else lines
+        exclusion_view = _COMMENT_EXCLUSION_VIEW.get() if self._leading_comment_exclusion else None
+        excluded_lines = exclusion_view.results if exclusion_view is not None else None
         results = []
         for i, line in enumerate(scan_lines):
             if i in skip:
                 continue
             if i in mapping_lines and any(_safe_search(ex, line) for ex in self._mapping_excludes):
                 continue
-            if any(_safe_search(ex, line) for ex in self._excludes):
-                continue
+            if excluded_lines is None:
+                if any(_safe_search(ex, line) for ex in self._excludes):
+                    continue
+            else:
+                excluded = excluded_lines.get(line)
+                if excluded is None:
+                    check = _safe_search(_LINE_COMMENT_PATTERN, line)
+                    excluded = bool(check)
+                    if (
+                        check is not _INCOMPLETE_REGEX_SEARCH
+                        and len(line) <= _MAX_COMMENT_EXCLUSION_LINE_CHARS
+                        and len(excluded_lines) < _MAX_COMMENT_EXCLUSION_ENTRIES
+                    ):
+                        excluded_lines[line] = excluded
+                if excluded or (
+                    self._other_excludes
+                    and any(_safe_search(ex, line) for ex in self._other_excludes)
+                ):
+                    continue
             if _safe_search(self._compiled, line):
                 snippet = lines[i].strip() if i < len(lines) else line.strip()
                 results.append((i + 1, snippet))

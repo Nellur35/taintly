@@ -145,3 +145,32 @@ def test_timeout_in_one_chunk_allows_searching_the_next(monkeypatch, simulated_a
         assert models._safe_search_chunked(re.compile("marker"), "other\n") is None
     finally:
         models._reset_regex_search_coverage()
+
+def test_shared_comment_exclusion_retries_an_incomplete_search_in_the_same_file(monkeypatch):
+    original = models._safe_search
+    calls = []
+
+    def record_search(pattern, line):
+        calls.append(pattern.pattern)
+        if calls == [r"^\s*#"]:
+            return models._mark_regex_search_incomplete()
+        return original(pattern, line)
+
+    monkeypatch.setattr(models, "_safe_search", record_search)
+    a = RegexPattern(match="marker", exclude=[r"^\s*#"])
+    b = RegexPattern(match="marker", exclude=[r"^\s*#", "secondary"])
+    line = "# marker"
+    models._reset_regex_search_coverage()
+    try:
+        with models.scan_session():
+            assert a.check(line, [line]) == [(1, line)]
+            assert models._regex_search_coverage_incomplete()
+            assert b.check(line, [line]) == []
+            assert a.check(line, [line]) == []
+            assert calls == [r"^\s*#", "marker", r"^\s*#"]
+            assert models._regex_search_coverage_incomplete()
+        with models.scan_session():
+            assert b.check(line, [line]) == []
+            assert calls[-1] == r"^\s*#" and len(calls) == 4
+    finally:
+        models._reset_regex_search_coverage()
