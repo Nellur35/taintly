@@ -124,7 +124,7 @@ measure of equal coverage, precision or recall. See the exact
 ## Coverage
 
 <!-- AUTOGEN:summary -->
-338 file-based rules and 32 platform-posture checks across GitHub Actions, GitLab CI, Jenkins, and AWS CodeBuild. Includes a dedicated AI / ML category for workflows that load models or run AI coding agents.
+339 file-based rules and 32 platform-posture checks across GitHub Actions, GitLab CI, Jenkins, and AWS CodeBuild. Includes a dedicated AI / ML category for workflows that load models or run AI coding agents.
 <!-- /AUTOGEN:summary -->
 
 <!-- AUTOGEN:coverage -->
@@ -139,7 +139,7 @@ measure of equal coverage, precision or recall. See the exact
 | SEC-7 — Insecure System Configuration | 4 | 1 | 4 | 0 |
 | SEC-8 — Ungoverned 3rd Party Services | 6 | 3 | 5 | 0 |
 | SEC-9 — Improper Artifact Integrity | 7 | 5 | 4 | 2 |
-| SEC-10 — Insufficient Logging | 5 | 3 | 2 | 0 |
+| SEC-10 — Insufficient Logging | 6 | 3 | 2 | 0 |
 | AI / ML | 0 | 0 | 0 | 0 |
 | TAINT — Multi-stage taint flows | 0 | 0 | 0 | 0 |
 <!-- /AUTOGEN:coverage -->
