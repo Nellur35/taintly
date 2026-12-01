@@ -1,11 +1,13 @@
 """Preserve the guard and matcher semantics when skipping a line search."""
 
 import re
+from types import SimpleNamespace
 
 import pytest
 
 from taintly import models
 from taintly.regex_prefix import required_line_text
+from taintly.rules import registry
 
 
 @pytest.mark.parametrize(
@@ -63,3 +65,13 @@ def test_overlength_line_retains_the_original_incomplete_search(monkeypatch):
     monkeypatch.setattr(models, "_safe_search", guard)
     assert pattern.check(oversized, [oversized]) == []
     assert called == [(compiled, oversized)]
+
+
+def test_negated_class_with_literal_closer_keeps_later_alternative(monkeypatch):
+    pattern = models.RegexPattern(match=r"alpha[^]([a]|x[^])[a]", exclude=[r"^\s*#"])
+    rule = SimpleNamespace(pattern=pattern)
+    monkeypatch.setattr(registry, "_discover_rules_in_package", lambda *_: [rule])
+
+    assert pattern._compiled.search("xz")
+    assert registry.load_rules_for_platform(models.Platform.GITLAB) == [rule]
+    assert pattern.check("xz", ["xz"]) == [(1, "xz")]

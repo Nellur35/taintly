@@ -85,4 +85,8 @@ def required_line_text(pattern: str, flags: int) -> tuple[str, ...]:
     """Return alternatives at least one of which any match must contain."""
     if flags != re.UNICODE or len(pattern) > 1024:
         return ()
+    # A closing bracket can be the first literal in a class, including
+    # after its negation marker. This delimiter proof handles other classes.
+    if "[]" in pattern or "[^]" in pattern:
+        return ()
     return _necessary(pattern, 0)
