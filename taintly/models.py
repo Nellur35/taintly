@@ -440,6 +440,15 @@ class Confidence(str, Enum):
 # =============================================================================
 
 
+def _required_line_present(line: str, required: tuple[str, ...]) -> bool:
+    # The old guard owns overlength and its incomplete-search result.
+    if len(line) > _MAX_SAFE_TEXT_LEN:
+        return True
+    if len(required) == 1:
+        return required[0] in line
+    return any(text in line for text in required)
+
+
 @dataclass
 class RegexPattern:
     """Match a regex against individual lines.
@@ -481,6 +490,7 @@ class RegexPattern:
 
     def __post_init__(self):
         self._compiled = re.compile(self.match)
+        self._required_line_proof: tuple[re.Pattern[str], tuple[str, ...]] | None = None
         self._excludes = [re.compile(e) for e in self.exclude]
         self._mapping_excludes = [re.compile(e) for e in self.gitlab_mapping_exclude]
         self._leading_comment_exclusion = self._excludes[:1] == [_LINE_COMMENT_PATTERN]
@@ -506,6 +516,8 @@ class RegexPattern:
         exclusion_view = _COMMENT_EXCLUSION_VIEW.get() if self._leading_comment_exclusion else None
         excluded_lines = exclusion_view.results if exclusion_view is not None else None
         results = []
+        proof = self._required_line_proof
+        required = proof[1] if proof is not None and proof[0] is self._compiled else ()
         for i, line in enumerate(scan_lines):
             if i in skip:
                 continue
@@ -530,6 +542,8 @@ class RegexPattern:
                     and any(_safe_search(ex, line) for ex in self._other_excludes)
                 ):
                     continue
+            if required and not _required_line_present(line, required):
+                continue
             if _safe_search(self._compiled, line):
                 snippet = lines[i].strip() if i < len(lines) else line.strip()
                 results.append((i + 1, snippet))

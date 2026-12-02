@@ -69,6 +69,25 @@ def load_rules_for_platform(platform: Platform) -> list[Rule]:
     base = Path(__file__).parent
     pkg_dir = _PLATFORM_DIR[platform]
     rules = _discover_rules_in_package(str(base / pkg_dir), f"taintly.rules.{pkg_dir}")
+    if platform is Platform.GITLAB:
+        from ..models import RegexPattern
+        from ..regex_prefix import required_line_text
+
+        for rule in rules:
+            pattern = getattr(rule, "pattern", None)
+            if (
+                type(pattern) is RegexPattern
+                and pattern.exclude == [r"^\s*#"]
+                and not pattern.heredoc_aware
+                and not pattern.gitlab_if_block_aware
+                and not pattern.gitlab_mapping_exclude
+                and not pattern.github_with_env_block_aware
+                and not pattern.groovy_comment_aware
+            ):
+                compiled = pattern._compiled
+                required = required_line_text(compiled.pattern, compiled.flags)
+                if required:
+                    pattern._required_line_proof = compiled, required
     if _IMPORT_FAILURES:
         print(
             f"ERROR: {len(_IMPORT_FAILURES)} rule module(s) failed to load: "
