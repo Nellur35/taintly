@@ -719,11 +719,18 @@ def scan_file(
     # caller-graph / repo-root resolution — see TAINT-GH-007).
     from taintly.workflow_aware_pattern import set_pattern_filepath_context
 
+    token_scope: AbstractContextManager[None] = nullcontext()
+    if any(rule.platform is Platform.JENKINS for rule in rules):
+        from taintly.parsers.jenkinsfile.groovy_lex import tokenize_session
+
+        token_scope = tokenize_session()
+
     deadline = time.monotonic() + budget
     unevaluated = 0
     _reset_regex_search_coverage()
     with (
         scan_session(),
+        token_scope,
         set_pattern_filepath_context(
             filepath, local_repository_available=local_repository_available
         ),
