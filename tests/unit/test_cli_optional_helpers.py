@@ -54,8 +54,10 @@ assert Path(cli.__file__).resolve() == (Path(taintly.__file__).parent / '__main_
 optional = (
     'taintly.reporters.csv_report', 'taintly.reporters.html_report',
     'taintly.reporters.score_text', 'taintly.scorer', 'taintly.testing.self_test',
+    'taintly._gitlab_transport',
 )
-assert not [name for name in optional if name in __import__('sys').modules]
+loaded = [name for name in optional if name in __import__('sys').modules]
+assert not loaded, loaded
 """
     )
     _assert_child_ok(result)
@@ -85,8 +87,10 @@ except SystemExit as exc:
 optional = (
     'taintly.reporters.csv_report', 'taintly.reporters.html_report',
     'taintly.reporters.score_text', 'taintly.scorer', 'taintly.testing.self_test',
+    'taintly._gitlab_transport',
 )
-assert not [name for name in optional if name in sys.modules]
+loaded = [name for name in optional if name in sys.modules]
+assert not loaded, loaded
 """
     )
     _assert_child_ok(result)

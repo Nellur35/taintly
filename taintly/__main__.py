@@ -12,7 +12,6 @@ from gettext import gettext
 from pathlib import Path
 from typing import Any
 
-from ._gitlab_transport import GitLabTransportError
 from .baseline import (
     BASELINE_FILENAME,
     BaselineError,
@@ -1205,6 +1204,7 @@ def main():
             report = AuditReport(repo_path=f"github:{args.github_repo}", platform="github")
 
         else:  # --gitlab-project
+            from ._gitlab_transport import GitLabTransportError
             from .platform.gitlab_checks import GitLabPostureIncomplete
             from .platform.gitlab_checks import run_all_checks as gl_run
             from .platform.gitlab_client import GitLabClient
@@ -1402,6 +1402,7 @@ def main():
 
         if source_refusal is None:
             # --- Platform posture checks across all projects in the group ---
+            from ._gitlab_transport import GitLabTransportError
             from .platform.gitlab_checks import GitLabPostureIncomplete, run_group_checks
             from .platform.gitlab_checks import run_all_checks as gl_run_all_checks
             from .platform.token import TokenManager
