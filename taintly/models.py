@@ -83,6 +83,23 @@ _MAX_COMMENT_EXCLUSION_ENTRIES = 512
 _MAX_COMMENT_EXCLUSION_LINE_CHARS = 512
 
 
+@dataclass
+class _GitLabRowSlot:
+    entry: _GitLabRowMasks | None = None
+
+
+@dataclass
+class _GitLabRowView:
+    # In-flight readers may finish with a detached slot after the session exits.
+    slot: _GitLabRowSlot | None = field(default_factory=_GitLabRowSlot)
+
+
+_GITLAB_ROW_VIEW: ContextVar[_GitLabRowView | None] = ContextVar(
+    "taintly_gitlab_row_view", default=None
+)
+_MAX_GITLAB_VIEW_ROWS = 4096
+
+
 _DEFER_CONTEXT_REGEX: ContextVar[bool] = ContextVar("taintly_defer_context_regex", default=False)
 
 
@@ -150,6 +167,8 @@ class scan_session:
         self._job_segment_content_cache_token = _JOB_SEGMENT_CONTENT_CACHE.set({})
         self._shell_use_profile_cache_token = _SHELL_USE_PROFILE_CACHE.set({})
         self._gitlab_shell_profile_cache_token = _GITLAB_SHELL_PROFILE_CACHE.set({})
+        self._gitlab_row_view = _GitLabRowView()
+        self._gitlab_row_view_token = _GITLAB_ROW_VIEW.set(self._gitlab_row_view)
         self._groovy_comment_view = _GroovyCommentView()
         self._groovy_comment_view_token = _GROOVY_COMMENT_VIEW.set(self._groovy_comment_view)
         self._comment_exclusion_view = _CommentExclusionView()
@@ -175,6 +194,8 @@ class scan_session:
             _COMMENT_EXCLUSION_VIEW.reset(self._comment_exclusion_view_token)
             self._groovy_comment_view.cache = None
             _GROOVY_COMMENT_VIEW.reset(self._groovy_comment_view_token)
+            self._gitlab_row_view.slot = None
+            _GITLAB_ROW_VIEW.reset(self._gitlab_row_view_token)
             _GITLAB_SHELL_PROFILE_CACHE.reset(self._gitlab_shell_profile_cache_token)
             _SHELL_USE_PROFILE_CACHE.reset(self._shell_use_profile_cache_token)
             _JOB_SEGMENT_CONTENT_CACHE.reset(self._job_segment_content_cache_token)
@@ -504,12 +525,15 @@ class RegexPattern:
     # form of this contract.
     def check(self, content: str, lines: list[str]) -> list[tuple[int, str]]:
         skip = _quoted_heredoc_body_lines(lines) if self.heredoc_aware else set()
-        mapping_lines = (
-            _gitlab_mapping_value_lines(content, lines) if self._mapping_excludes else set()
-        )
-        if self.gitlab_if_block_aware:
-            skip |= _gitlab_rules_if_body_lines(lines, content=content, include_openers=True)
-            skip |= _gitlab_legacy_condition_lines(content, lines)
+        mapping_lines: frozenset[int] = frozenset()
+        if self._mapping_excludes or self.gitlab_if_block_aware:
+            mapping_lines, conditions = _gitlab_row_masks(
+                content,
+                lines,
+                mapping=bool(self._mapping_excludes),
+                conditions=self.gitlab_if_block_aware,
+            )
+            skip.update(conditions)
         if self.github_with_env_block_aware:
             skip = skip | _github_with_env_body_lines(lines)
         scan_lines = _groovy_code_view(content).splitlines() if self.groovy_comment_aware else lines
@@ -761,14 +785,17 @@ def _gitlab_alias_blocks_field(
     return False
 
 
-def _gitlab_mapping_value_lines(content: str, lines: list[str]) -> set[int]:
-    """Literal source-row ownership eligible for configured mapping exclusions.
+@dataclass(frozen=True)
+class _GitLabStructuralRows:
+    events: tuple[Event, ...]
+    alias_errors: dict[Event, tuple[object, ...] | None]
+    stop: int
+    key_lines: dict[tuple[object, ...], list[int]]
+    declared_owners: dict[int, set[tuple[object, ...]]]
+    continuation_owners: dict[int, set[tuple[object, ...]]]
 
-    A colon inside a command scalar is not a YAML field. This helper does not
-    exclude any value itself or assign a general consumer role: the rule's
-    existing lexical policy must independently match the owned physical row.
-    Unknown roles and completed coverage cannot be inferred from eligibility.
-    """
+
+def _gitlab_structural_rows(content: str, lines: list[str]) -> _GitLabStructuralRows:
     from .parsers.structural import EventKind, walk_workflow
 
     events = tuple(
@@ -791,74 +818,114 @@ def _gitlab_mapping_value_lines(content: str, lines: list[str]) -> set[int]:
     )
     keys: dict[tuple[object, ...], list[int]] = {}
     owners: dict[int, set[tuple[object, ...]]] = {}
-    for e in events:
-        if e.kind is EventKind.MAP_KEY:
-            keys.setdefault(e.path, []).append(e.line)
-        if e.kind in {EventKind.MAP_KEY, EventKind.LEAF_SCALAR}:
-            owners.setdefault(e.line, set()).add(e.path)
+    body: dict[int, set[tuple[object, ...]]] = {}
+    for event in events:
+        if event.kind is EventKind.MAP_KEY:
+            keys.setdefault(event.path, []).append(event.line)
+        if event.kind in {EventKind.MAP_KEY, EventKind.LEAF_SCALAR}:
+            owners.setdefault(event.line, set()).add(event.path)
+            for line, _ in event.block_lines or ():
+                body.setdefault(line, set()).add(event.path)
+    return _GitLabStructuralRows(events, aliases, stop, keys, owners, body)
+
+
+@dataclass(frozen=True)
+class _GitLabRowMasks:
+    content: str
+    lines: tuple[str, ...]
+    mapping: bool
+    conditions: bool
+    mapping_lines: frozenset[int]
+    condition_lines: frozenset[int]
+
+
+def _gitlab_row_masks(
+    content: str, lines: list[str], *, mapping: bool, conditions: bool
+) -> tuple[frozenset[int], frozenset[int]]:
+    """Share the owned physical rows for the exact GitLab source view."""
+    view = _GITLAB_ROW_VIEW.get()
+    slot = (
+        view.slot
+        if view is not None
+        and len(content) <= _MAX_SAFE_TEXT_LEN
+        and len(lines) <= _MAX_GITLAB_VIEW_ROWS
+        else None
+    )
+    line_key = tuple(lines) if slot is not None else ()
+    prior = slot.entry if slot is not None else None
+    if (
+        prior is not None
+        and prior.content == content
+        and prior.lines == line_key
+        and prior.mapping == mapping
+        and prior.conditions == conditions
+    ):
+        return prior.mapping_lines, prior.condition_lines
+
+    rows = _gitlab_structural_rows(content, lines)
+    mapping_lines = frozenset(_gitlab_mapping_value_lines(rows)) if mapping else frozenset()
+    condition_lines = (
+        frozenset(
+            _gitlab_rules_if_body_lines(lines, include_openers=True, rows=rows)
+            | _gitlab_legacy_condition_lines(rows, lines)
+        )
+        if conditions
+        else frozenset()
+    )
+    if slot is not None and sum(map(len, line_key)) <= _MAX_SAFE_TEXT_LEN:
+        slot.entry = _GitLabRowMasks(
+            content, line_key, mapping, conditions, mapping_lines, condition_lines
+        )
+    return mapping_lines, condition_lines
+
+
+def _gitlab_mapping_value_lines(rows: _GitLabStructuralRows) -> set[int]:
+    """Literal source-row ownership eligible for configured mapping exclusions.
+
+    A colon inside a command scalar is not a YAML field. This helper does not
+    exclude any value itself or assign a general consumer role: the rule's
+    existing lexical policy must independently match the owned physical row.
+    Unknown roles and completed coverage cannot be inferred from eligibility.
+    """
+    from .parsers.structural import EventKind
+
     return {
         e.line - 1
-        for e in events
+        for e in rows.events
         if e.kind is EventKind.LEAF_SCALAR
-        and 0 < e.line < stop
+        and 0 < e.line < rows.stop
         and e.path
         and isinstance(e.path[-1], str)
         and not any(p in {"script", "before_script", "after_script"} for p in e.path)
         and not e.merge_origins
         and e.block_lines is None
         and "\n" not in (e.value or "")
-        and not _gitlab_alias_blocks_field(aliases, e.path, e.line)
-        and keys.get(e.path) == [e.line]
-        and owners.get(e.line) == {e.path}
+        and not _gitlab_alias_blocks_field(rows.alias_errors, e.path, e.line)
+        and rows.key_lines.get(e.path) == [e.line]
+        and rows.declared_owners.get(e.line) == {e.path}
         and all(
-            len(keys.get(e.path[:d], [])) == 1
+            len(rows.key_lines.get(e.path[:d], [])) == 1
             for d in range(1, len(e.path) + 1)
             if not isinstance(e.path[d - 1], int)
         )
     }
 
 
-def _gitlab_legacy_condition_lines(content: str, lines: list[str]) -> set[int]:
+def _gitlab_legacy_condition_lines(rows: _GitLabStructuralRows, lines: list[str]) -> set[int]:
     """Literal, sole-owned legacy job variable expressions, not shell input.
 
     An unrelated bare-alias error preserves the walker's structural stack;
     alias-dependent slots, other errors and cutoffs remain exclusion bounds.
     Mixed physical rows and unsupported scalar spans retain ordinary review.
     """
-    from .parsers.structural import EventKind, walk_workflow
+    from .parsers.structural import EventKind
 
-    events = tuple(
-        walk_workflow(
-            ".gitlab-ci.yml",
-            content=content,
-            recover=True,
-            include_keys=True,
-            include_merge_origins=True,
-        )
-    )
-    aliases = _gitlab_local_alias_errors(events, lines)
-    stop = min(
-        (
-            e.line
-            for e in events
-            if e.kind in {EventKind.ERROR, EventKind.CUTOFF} and e not in aliases
-        ),
-        default=len(lines) + 1,
-    )
-    owners: dict[int, set[tuple[object, ...]]] = {}
-    keys: dict[tuple[object, ...], int] = {}
-    for e in events:
-        if e.kind is EventKind.MAP_KEY:
-            keys[e.path] = keys.get(e.path, 0) + 1
-        if e.kind in {EventKind.MAP_KEY, EventKind.LEAF_SCALAR}:
-            for n in [e.line, *(n for n, _ in e.block_lines or ())]:
-                owners.setdefault(n, set()).add(e.path)
     skip = set()
-    for e in events:
+    for e in rows.events:
         p = e.path
         if (
             e.kind is not EventKind.LEAF_SCALAR
-            or not 0 < e.line < stop
+            or not 0 < e.line < rows.stop
             or len(p) != 4
             or not isinstance(p[0], str)
             or p[1] not in {"only", "except"}
@@ -867,9 +934,10 @@ def _gitlab_legacy_condition_lines(content: str, lines: list[str]) -> set[int]:
             or e.merge_origins
             or e.block_lines is not None
             or "\n" in (e.value or "")
-            or owners.get(e.line) != {p}
-            or any(keys.get(p[:d], 0) != 1 for d in range(1, 4))
-            or _gitlab_alias_blocks_field(aliases, p, e.line)
+            or rows.declared_owners.get(e.line) != {p}
+            or (e.line in rows.continuation_owners and rows.continuation_owners[e.line] != {p})
+            or any(len(rows.key_lines.get(p[:d], [])) != 1 for d in range(1, 4))
+            or _gitlab_alias_blocks_field(rows.alias_errors, p, e.line)
         ):
             continue
         if re.fullmatch(r"[ \t]*-[ \t]+", lines[e.line - 1][: e.column - 1]):
@@ -878,7 +946,11 @@ def _gitlab_legacy_condition_lines(content: str, lines: list[str]) -> set[int]:
 
 
 def _gitlab_rules_if_body_lines(
-    lines: list[str], *, content: str | None = None, include_openers: bool = False
+    lines: list[str],
+    *,
+    content: str | None = None,
+    include_openers: bool = False,
+    rows: _GitLabStructuralRows | None = None,
 ) -> set[int]:
     """Return 0-based indices of continuation lines belonging to a
     source-owned GitLab ``rules[*].if`` value.
@@ -906,28 +978,14 @@ def _gitlab_rules_if_body_lines(
     the mask so a comment inside a multi-line ``if:`` value is not
     matched on its own.
     """
-    from taintly.parsers.structural import EventKind, walk_workflow
+    from .parsers.structural import EventKind
 
-    if content is None:
-        content = "\n".join(line.rstrip("\r\n") for line in lines)
-    events = tuple(
-        walk_workflow(
-            ".gitlab-ci.yml",
-            content=content,
-            recover=True,
-            include_keys=True,
-            include_merge_origins=True,
-        )
-    )
-    aliases = _gitlab_local_alias_errors(events, lines)
-    stop = min(
-        (
-            max(0, event.line - 1)
-            for event in events
-            if event.kind in {EventKind.ERROR, EventKind.CUTOFF} and event not in aliases
-        ),
-        default=len(lines),
-    )
+    if rows is None:
+        if content is None:
+            content = "\n".join(line.rstrip("\r\n") for line in lines)
+        rows = _gitlab_structural_rows(content, lines)
+    events = rows.events
+    stop = max(0, rows.stop - 1)
 
     def is_condition(path: tuple[object, ...]) -> bool:
         return (
@@ -937,19 +995,15 @@ def _gitlab_rules_if_body_lines(
             and path[-1] == "if"
         )
 
-    keys: dict[tuple[object, ...], int] = {}
-    for event in events:
-        if event.kind is EventKind.MAP_KEY:
-            keys[event.path] = keys.get(event.path, 0) + 1
     owners = {
         event.line - 1: event.column
         for event in events
         if event.kind is EventKind.MAP_KEY
         and is_condition(event.path)
         and not event.merge_origins
-        and not _gitlab_alias_blocks_field(aliases, event.path, event.line)
+        and not _gitlab_alias_blocks_field(rows.alias_errors, event.path, event.line)
         and all(
-            keys.get(event.path[:d], 0) == 1
+            len(rows.key_lines.get(event.path[:d], [])) == 1
             for d in range(1, len(event.path) + 1)
             if not isinstance(event.path[d - 1], int)
         )
