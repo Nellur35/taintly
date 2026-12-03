@@ -272,6 +272,88 @@ def pages_capture(capture):
     return capture
 
 
+@pytest.fixture
+def historical_pages_capture(pages_capture):
+    saved = pages_capture["pages_preview"]
+    saved["status"] = "out_of_date"
+    env = saved["environment"]
+    env["last_deployment"].update(id=56, sha=BASE)
+    env["last_deployment"]["deployable"]["build_path"] = "/team/repo/-/jobs/34"
+    job, pipeline = pages_capture["job"], pages_capture["pipeline"]
+    start, finish = job["started_at"], job["finished_at"]
+    saved["historical_deployment"] = {
+        "url": "https://gitlab.com/api/v4/projects/1/deployments/55",
+        "http_status": 200,
+        "sha256": "b" * 64,
+        "observed_at": time(10),
+        "row": {
+            "id": 55,
+            "status": "success",
+            "sha": MERGE,
+            "ref": pipeline["ref"],
+            "created_at": time(1),
+            "updated_at": time(6),
+            "actor_id": 71,
+            "environment": {k: env[k] for k in ("id", "name", "external_url")},
+            "deployable": {
+                "id": 33,
+                "name": "package",
+                "status": "success",
+                "web_url": JOB,
+                "ref": pipeline["ref"],
+                "started_at": start,
+                "finished_at": finish,
+                "pipeline": dict(pipeline),
+                "commit": {"id": MERGE},
+                "actor_id": 71,
+            },
+        },
+    }
+    return pages_capture
+
+
+def test_historical_deployment_survives_environment_reuse(tmp_path, historical_pages_capture):
+    report = evaluate(tmp_path, historical_pages_capture, PAGES)
+    preview = report["pages_preview"]
+    assert report["state"] == "job-artifact-observed"
+    assert preview["state"] == "pages-preview-deployment-recorded"
+    assert preview["deployment_id"] == 55
+    assert preview["environment_state"] == "stopped"
+    assert preview["deployment_updated_at"] == time(6)
+    assert "deployed_at" not in preview
+    assert preview["account"]["account_id"] == 71
+
+
+@pytest.mark.parametrize("mismatch", ["job", "pipeline", "target", "time", "url", "missing"])
+def test_historical_pages_rejects_unowned_evidence(tmp_path, historical_pages_capture, mismatch):
+    saved = historical_pages_capture["pages_preview"]
+    receipt = saved["historical_deployment"]
+    row = receipt["row"]
+    if mismatch == "job":
+        row["deployable"]["id"] = 34
+    elif mismatch == "pipeline":
+        row["deployable"]["pipeline"]["id"] += 1
+    elif mismatch == "target":
+        row["environment"]["id"] += 1
+    elif mismatch == "time":
+        row["updated_at"] = time(4)
+    elif mismatch == "url":
+        receipt["url"] += "0"
+    else:
+        del saved["historical_deployment"]
+    report = evaluate(tmp_path, historical_pages_capture, PAGES)
+    assert report["state"] == "job-artifact-observed"
+    assert report["pages_preview"]["state"] == "unresolved"
+
+
+def test_historical_pages_preserves_outcome_with_unknown_actor(tmp_path, historical_pages_capture):
+    row = historical_pages_capture["pages_preview"]["historical_deployment"]["row"]
+    row["deployable"]["actor_id"] = 72
+    result = evaluate(tmp_path, historical_pages_capture, PAGES)["pages_preview"]
+    assert result["state"] == "pages-preview-deployment-recorded"
+    assert result["account"]["state"] == "unresolved"
+
+
 def test_pages_deployment_preserves_later_stopped_state(tmp_path, pages_capture):
     result = evaluate(tmp_path, pages_capture, PAGES)
     assert result["state"] == "job-artifact-observed"

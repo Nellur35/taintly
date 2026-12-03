@@ -24,6 +24,7 @@ from taintly.ingestion.gitlab_registry_job import (
     _load_job_receipt,
     _owned_workflow_events,
     _parse_int,
+    _record,
     _source_bytes,
     _time,
     _unique_keys,
@@ -1422,6 +1423,98 @@ def _recorded_pages_account(evidence: _Row, job: _Row, pipe: _Row, deployment: i
     }
 
 
+def _historical_pages_preview(
+    saved: _Row, job: _Row, pipe: _Row, target: str, source_line: int
+) -> _Row:
+    receipt = _record(saved["historical_deployment"], "historical deployment receipt")
+    row = _record(receipt["row"], "historical deployment row")
+    deployment = _identifier(row["id"], "historical Pages deployment ID")
+    project = _identifier(pipe["project_id"], "Pages project ID")
+    url = f"https://gitlab.com/api/v4/projects/{project}/deployments/{deployment}"
+    _need(
+        type(receipt["http_status"]) is int
+        and receipt["http_status"] == 200
+        and receipt["url"] == url,
+        "historical deployment receipt is not the selected GitLab.com API response",
+    )
+    digest = _value(receipt["sha256"], _SHA256, "historical deployment response digest")
+    env = saved["environment"]
+    recorded_env = _record(row["environment"], "historical deployment environment")
+    _need(
+        _identifier(recorded_env["id"], "historical environment ID") == env["id"]
+        and recorded_env["name"] == env["name"]
+        and recorded_env["external_url"] == target,
+        "historical deployment belongs to a different environment",
+    )
+    deployable = _record(row["deployable"], "historical deployment job")
+    run = _record(deployable["pipeline"], "historical deployment pipeline")
+    keys = ("sha", "ref", "source")
+    _need(
+        row["status"] == deployable["status"] == job["status"] == "success"
+        and row["sha"]
+        == _record(deployable["commit"], "historical job commit")["id"]
+        == pipe["sha"]
+        and row["ref"] == deployable["ref"] == pipe["ref"]
+        and _identifier(deployable["id"], "historical job ID") == job["id"]
+        and deployable["name"] == job["name"]
+        and deployable["web_url"] == job["web_url"]
+        and _identifier(run["id"], "historical pipeline ID") == pipe["id"]
+        and _identifier(run["project_id"], "historical pipeline project") == project
+        and all(run[key] == pipe[key] for key in keys),
+        "historical Pages deployment does not belong to the selected job and revision",
+    )
+    started = _time(job["started_at"], "preview job start")
+    finished = _time(job["finished_at"], "preview job end")
+    updated = _time(row["updated_at"], "historical deployment update")
+    _need(
+        started == _time(deployable["started_at"], "historical job start")
+        and finished == _time(deployable["finished_at"], "historical job end")
+        and _time(job["pipeline"]["created_at"], "preview pipeline creation")
+        <= _time(row["created_at"], "historical deployment creation")
+        <= started
+        <= finished
+        <= updated
+        <= _time(job["pipeline"]["updated_at"], "preview pipeline last update")
+        <= _time(saved["observed_at"], "preview environment observation")
+        and updated <= _time(receipt["observed_at"], "historical deployment observation"),
+        "historical deployment timestamps do not belong to the selected job",
+    )
+    preview = {
+        "state": "pages-preview-deployment-recorded",
+        "operation": "gitlab-pages-preview-environment-deployment",
+        "environment_id": env["id"],
+        "deployment_id": deployment,
+        "environment_state": env["state"],
+        "environment_evidence_url": saved["url"],
+        "environment_observed_at": saved["observed_at"],
+        "target": target,
+        "deployment_updated_at": row["updated_at"],
+        "availability": "unverified",
+        "source_line": source_line,
+        "evidence_url": url,
+        "evidence_sha256": digest,
+        "scope": _PAGES_SCOPE,
+    }
+    if "actor_id" in row or "actor_id" in deployable:
+        native = {
+            "job_id": job["id"],
+            "pipeline_id": pipe["id"],
+            "sha": pipe["sha"],
+            "deployment_id": deployment,
+            "deployment_user_id": row.get("actor_id"),
+            "job_user_id": deployable.get("actor_id"),
+        }
+        preview["account"] = _recorded_pages_account(native, job, pipe, deployment)
+    if "account" in saved:
+        supplied = _recorded_pages_account(saved["account"], job, pipe, deployment)
+        if supplied != preview.get("account"):
+            preview["account"] = {
+                "state": "unresolved",
+                "reason": "supplied account evidence does not agree with the historical deployment",
+            }
+    return preview
+
+
 def _recorded_pages_preview(
     data: _Row, cfg: _Config, detail: _Row, path: str, job_url: str
 ) -> _Row:
@@ -1478,10 +1571,7 @@ def _recorded_pages_preview(
         "saved GitLab job view does not identify the selected Pages preview job",
     )
     environment = saved["environment"]
-    current = environment["last_deployment"]
     environment_id = _identifier(environment["id"], "Pages environment ID")
-    deployment = _identifier(current["id"], "Pages deployment ID")
-    iid = _identifier(current["iid"], "Pages deployment IID")
     prefix = str(environment["name"]).removeprefix(f"{literal[1]}/")
     namespace, project_path = path.split("/", 1)
     target = f"https://{namespace}.gitlab.io/{project_path}/{prefix}"
@@ -1492,6 +1582,11 @@ def _recorded_pages_preview(
         and environment["state"] in {"available", "stopped"},
         "saved environment does not identify the exact supported Pages preview target",
     )
+    if saved["status"] == "out_of_date" and "historical_deployment" in saved:
+        return _historical_pages_preview(saved, job, pipe, target, environment_name.line)
+    current = environment["last_deployment"]
+    deployment = _identifier(current["id"], "Pages deployment ID")
+    iid = _identifier(current["iid"], "Pages deployment IID")
     _need(
         saved["status"] == "last"
         and current["is_last"] is True
