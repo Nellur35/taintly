@@ -642,6 +642,24 @@ a stopped preview. Serving the file at that URL and access policy require
 separate evidence. When the preview evidence is unresolved, exit `11`
 preserves the independently corroborated archive result.
 
+A historical job view with status `out_of_date` may show an environment's
+later deployment. For such a view, keep the original record and add
+`historical_deployment` under `pages_preview` from the exact `/api/v4/projects/PROJECT/deployments/DEPLOYMENT` API
+response. Keep `url`, `http_status` status, `sha256` and `observed_at` alongside
+the projected `row` fields below.
+
+- Keep the deployment's `id`, `sha`, `ref`, `status`, `created_at`, `updated_at`, and
+  environment `id`, `name` and `external_url`.
+- Keep the deployable job's `id`, `name`, `status`, `ref`, `web_url`, `started_at`,
+  `finished_at`, commit `id`, and owning pipeline `id`, `project_id`, `sha`, `ref`
+  and `source`. If available, keep the two numeric actor IDs as `actor_id`
+  on the deployment and deployable rows.
+
+The checker binds the exact response to the earlier job, source and
+environment. It reports when GitLab updated the successful record and
+preserves the environment state from the separate job view. Credentials,
+historical approval policy and current serving require separate evidence.
+
 For the supported npm profile, add `--gitlab-mr-publish-job JOB_NAME`
 to check whether the named npm publication job was absent from that
 same completed fork pipeline. The scanner binds the job's local rules,
