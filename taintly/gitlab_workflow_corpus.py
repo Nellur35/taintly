@@ -413,6 +413,20 @@ _DOCUMENT_BOUNDARY_LINE_RE = re.compile(r"^(?:---|\.\.\.)(?:\s+#.*)?\s*$")
 
 _GITLAB_DYNAMIC_INCLUDE_RE = re.compile(r"\$\{|\$\[|\$[A-Za-z_]")
 
+# The structural reader preserves scalar spelling. Reserve plain spellings
+# that YAML readers may resolve as numbers or timestamps.
+_GITLAB_INCLUDE_NONSTRING_RE = re.compile(
+    r"(?:[+-]?(?:[0-9][0-9_]*(?:\.[0-9_]*)?|\.[0-9][0-9_]*)"
+    r"(?:e[+-]?[0-9]+)?|[+-]?0(?:b[01_]+|o[0-7_]+|x[0-9a-f_]+)|[+-]?\.inf|\.nan"
+    r"|[+-]?[0-9][0-9_]*(?::[0-5]?[0-9])+(?:\.[0-9_]*)?"
+    r"|[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}(?:(?:T|[ \t]+)"
+    r"[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]*)?(?:[ \t]*(?:Z|[+-][0-9]{1,2}(?::[0-9]{2})?))?)?)",
+    re.IGNORECASE,
+)
+_GITLAB_INCLUDE_NONSTRING_WORDS = frozenset(
+    {"null", "~", "true", "false", "yes", "no", "on", "off"}
+)
+
 _LOCAL_INCLUDE_PROVIDER_KEYS = frozenset({"project", "remote", "template", "component"})
 
 # Detect 40-char hex SHA refs (matches GitLab's strictest pinning
@@ -596,9 +610,14 @@ def _local_paths_from_include_block(block: str) -> list[str]:
 
 
 def inspect_gitlab_include_refs(
-    filepath: str, content: str, *, truncated: bool = False
+    filepath: str,
+    content: str,
+    *,
+    truncated: bool = False,
+    inventory_kinds: frozenset[str] | None = None,
 ) -> tuple[list[GitLabIncludeRef], bool]:
-    """Read source-owned cross-project include selectors and report unresolved portions."""
+    """Read owned includes and report unresolved declaration shapes for selected kinds."""
+    declaration_kinds = inventory_kinds if inventory_kinds is not None else {"project"}
     if "include" not in content:
         return [], False
     if truncated:
@@ -650,18 +669,27 @@ def inspect_gitlab_include_refs(
     for owner, values in fields.items():
         kinds = [kind for kind in values if kind in _LOCAL_INCLUDE_PROVIDER_KEYS]
         if len(kinds) != 1 or keys[owner + ("local",)]:
-            unresolved |= "project" in kinds
+            unresolved |= bool(declaration_kinds.intersection(kinds))
             continue
         kind = kinds[0]
         provider_path = owner + (kind,)
         providers = values[kind]
         if len(providers) != 1 or keys[provider_path] > 1:
-            unresolved |= kind == "project"
+            unresolved |= kind in declaration_kinds
             continue
         provider = providers[0]
         target = (provider.value or "").strip()
-        if not target:
-            unresolved |= kind == "project"
+        invalid_inventory_scalar = (
+            inventory_kinds is not None
+            and kind in inventory_kinds
+            and provider.value_kind == "plain"
+            and (
+                target.lower() in _GITLAB_INCLUDE_NONSTRING_WORDS
+                or _GITLAB_INCLUDE_NONSTRING_RE.fullmatch(target) is not None
+            )
+        )
+        if not target or invalid_inventory_scalar:
+            unresolved |= kind in declaration_kinds
             continue
         ref: str | None = ""
         if kind == "project":
@@ -699,7 +727,8 @@ def inspect_gitlab_include_refs(
                 target = f"{target}:{files[0].value}"
             if ref:
                 target = f"{target}@{ref}"
-            unresolved |= ref is None
+            if inventory_kinds is None:
+                unresolved |= ref is None
         refs.append(GitLabIncludeRef(kind, target, ref, filepath, provider.line))
     return refs, unresolved
 
