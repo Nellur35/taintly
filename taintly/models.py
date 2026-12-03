@@ -84,9 +84,14 @@ _MAX_COMMENT_EXCLUSION_LINE_CHARS = 512
 
 
 @dataclass
-class _GitLabRowView:
+class _GitLabRowSlot:
     entry: _GitLabRowMasks | None = None
-    closed: bool = False
+
+
+@dataclass
+class _GitLabRowView:
+    # In-flight readers may finish with a detached slot after the session exits.
+    slot: _GitLabRowSlot | None = field(default_factory=_GitLabRowSlot)
 
 
 _GITLAB_ROW_VIEW: ContextVar[_GitLabRowView | None] = ContextVar(
@@ -189,8 +194,7 @@ class scan_session:
             _COMMENT_EXCLUSION_VIEW.reset(self._comment_exclusion_view_token)
             self._groovy_comment_view.cache = None
             _GROOVY_COMMENT_VIEW.reset(self._groovy_comment_view_token)
-            self._gitlab_row_view.closed = True
-            self._gitlab_row_view.entry = None
+            self._gitlab_row_view.slot = None
             _GITLAB_ROW_VIEW.reset(self._gitlab_row_view_token)
             _GITLAB_SHELL_PROFILE_CACHE.reset(self._gitlab_shell_profile_cache_token)
             _SHELL_USE_PROFILE_CACHE.reset(self._shell_use_profile_cache_token)
@@ -839,15 +843,16 @@ def _gitlab_row_masks(
     content: str, lines: list[str], *, mapping: bool, conditions: bool
 ) -> tuple[frozenset[int], frozenset[int]]:
     """Share the owned physical rows for the exact GitLab source view."""
-    state = _GITLAB_ROW_VIEW.get()
-    bounded = (
-        state is not None
-        and not state.closed
+    view = _GITLAB_ROW_VIEW.get()
+    slot = (
+        view.slot
+        if view is not None
         and len(content) <= _MAX_SAFE_TEXT_LEN
         and len(lines) <= _MAX_GITLAB_VIEW_ROWS
+        else None
     )
-    line_key = tuple(lines) if bounded else ()
-    prior = state.entry if state is not None and bounded else None
+    line_key = tuple(lines) if slot is not None else ()
+    prior = slot.entry if slot is not None else None
     if (
         prior is not None
         and prior.content == content
@@ -867,8 +872,8 @@ def _gitlab_row_masks(
         if conditions
         else frozenset()
     )
-    if state is not None and bounded and sum(map(len, line_key)) <= _MAX_SAFE_TEXT_LEN:
-        state.entry = _GitLabRowMasks(
+    if slot is not None and sum(map(len, line_key)) <= _MAX_SAFE_TEXT_LEN:
+        slot.entry = _GitLabRowMasks(
             content, line_key, mapping, conditions, mapping_lines, condition_lines
         )
     return mapping_lines, condition_lines
