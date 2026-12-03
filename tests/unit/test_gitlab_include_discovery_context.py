@@ -265,11 +265,15 @@ def test_nested_canonical_hidden_entry_is_discovered_and_scanned(
         for finding in report.findings
     )
 
-@pytest.mark.parametrize("declaration", [
-    "include:\n  - project: group/template\n    file: ci.yml",
-    "include: [{project: group/template, file: ci.yml}]",
-    '"include":\n  - "project": group/template\n    file: ci.yml',
-])
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        "include:\n  - project: group/template\n    file: ci.yml",
+        "include: [{project: group/template, file: ci.yml}]",
+        '"include":\n  - "project": group/template\n    file: ci.yml',
+    ],
+)
 def test_inventory_is_bound_to_include_across_yaml_shapes(declaration: str) -> None:
     source = (
         declaration
@@ -295,12 +299,49 @@ def test_inventory_keeps_completed_sibling_and_reports_ambiguous_component() -> 
     assert matches == [(2, "- project: group/shared")]
 
 
-@pytest.mark.parametrize("entry", ["project: null", "component: false", "project: ~"])
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "project: null",
+        "component: false",
+        "project: ~",
+        "component: 123",
+        "component: 1.5",
+        "project: 0x1f",
+        "component: -2e+3",
+        "project: yes",
+        "component: 1:20:30",
+        "component: 1:20.5",
+        "component: 2026-12-03",
+        "project: 2026-12-03T11:10:41Z",
+    ],
+)
 def test_inventory_preserves_unknown_for_non_string_include_target(entry: str) -> None:
     source = f"include:\n  - project: group/shared\n    file: ci.yml\n  - {entry}\n"
     matches = _IncludeInventoryPattern().check(source, source.splitlines())
     assert isinstance(matches, IncompletePatternMatches)
     assert matches == [(2, "- project: group/shared")]
+
+
+@pytest.mark.parametrize(("target", "unresolved"), [("123", True), ('"123"', False)])
+def test_inventory_distinguishes_numbers_from_quoted_strings(target: str, unresolved: bool) -> None:
+    source = (
+        f'{{"include":[{{"project":"group/shared","file":"ci.yml"}},{{"component":{target}}}]}}'
+    )
+    matches = _IncludeInventoryPattern().check(source, source.splitlines())
+    assert isinstance(matches, IncompletePatternMatches) == unresolved
+    assert len(matches) == (1 if unresolved else 2)
+    assert "group/shared" in matches[0][1]
+    if not unresolved:
+        assert matches[1][1] == "component: 123"
+
+
+@pytest.mark.parametrize("target", ["1:20:30", "1:20.5", "2026-12-03", "2026-12-03T11:10:41Z"])
+def test_inventory_preserves_quoted_scalar_spellings(target: str) -> None:
+    source = f"include:\n  - project: group/shared\n    file: ci.yml\n  - component: '{target}'\n"
+    matches = _IncludeInventoryPattern().check(source, source.splitlines())
+    assert not isinstance(matches, IncompletePatternMatches)
+    assert matches == [(2, "- project: group/shared"), (4, f"- component: '{target}'")]
 
 
 def test_inventory_declares_project_without_repeating_revision_diagnostic() -> None:
@@ -309,4 +350,5 @@ def test_inventory_declares_project_without_repeating_revision_diagnostic() -> N
     assert not isinstance(matches, IncompletePatternMatches)
     assert matches == [(2, "- project: group/shared")]
     refs, unresolved = inspect_gitlab_include_refs(".gitlab-ci.yml", source)
-    assert unresolved and refs[0].ref is None
+    assert unresolved
+    assert refs[0].ref is None

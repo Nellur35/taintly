@@ -413,6 +413,20 @@ _DOCUMENT_BOUNDARY_LINE_RE = re.compile(r"^(?:---|\.\.\.)(?:\s+#.*)?\s*$")
 
 _GITLAB_DYNAMIC_INCLUDE_RE = re.compile(r"\$\{|\$\[|\$[A-Za-z_]")
 
+# The structural reader preserves scalar spelling. Reserve plain spellings
+# that YAML readers may resolve as numbers or timestamps.
+_GITLAB_INCLUDE_NONSTRING_RE = re.compile(
+    r"(?:[+-]?(?:[0-9][0-9_]*(?:\.[0-9_]*)?|\.[0-9][0-9_]*)"
+    r"(?:e[+-]?[0-9]+)?|[+-]?0(?:b[01_]+|o[0-7_]+|x[0-9a-f_]+)|[+-]?\.inf|\.nan"
+    r"|[+-]?[0-9][0-9_]*(?::[0-5]?[0-9])+(?:\.[0-9_]*)?"
+    r"|[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}(?:(?:T|[ \t]+)"
+    r"[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]*)?(?:[ \t]*(?:Z|[+-][0-9]{1,2}(?::[0-9]{2})?))?)?)",
+    re.IGNORECASE,
+)
+_GITLAB_INCLUDE_NONSTRING_WORDS = frozenset(
+    {"null", "~", "true", "false", "yes", "no", "on", "off"}
+)
+
 _LOCAL_INCLUDE_PROVIDER_KEYS = frozenset({"project", "remote", "template", "component"})
 
 # Detect 40-char hex SHA refs (matches GitLab's strictest pinning
@@ -669,7 +683,10 @@ def inspect_gitlab_include_refs(
             inventory_kinds is not None
             and kind in inventory_kinds
             and provider.value_kind == "plain"
-            and target.lower() in {"null", "~", "true", "false"}
+            and (
+                target.lower() in _GITLAB_INCLUDE_NONSTRING_WORDS
+                or _GITLAB_INCLUDE_NONSTRING_RE.fullmatch(target) is not None
+            )
         )
         if not target or invalid_inventory_scalar:
             unresolved |= kind in declaration_kinds
