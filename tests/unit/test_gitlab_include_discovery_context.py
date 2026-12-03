@@ -14,7 +14,8 @@ from taintly.gitlab_workflow_corpus import (
     build_gitlab_corpus,
     inspect_gitlab_include_refs,
 )
-from taintly.models import Platform, RegexPattern, Rule, Severity
+from taintly.models import IncompletePatternMatches, Platform, RegexPattern, Rule, Severity
+from taintly.rules.gitlab._include_refs import _IncludeInventoryPattern
 
 
 def _write(path: Path, content: str) -> Path:
@@ -263,3 +264,49 @@ def test_nested_canonical_hidden_entry_is_discovered_and_scanned(
         and finding.file.replace("\\", "/").endswith(nested.relative_to(tmp_path).as_posix())
         for finding in report.findings
     )
+
+@pytest.mark.parametrize("declaration", [
+    "include:\n  - project: group/template\n    file: ci.yml",
+    "include: [{project: group/template, file: ci.yml}]",
+    '"include":\n  - "project": group/template\n    file: ci.yml',
+])
+def test_inventory_is_bound_to_include_across_yaml_shapes(declaration: str) -> None:
+    source = (
+        declaration
+        + "\nlaunch:\n  trigger:\n    project: group/downstream"
+        + "\nexample:\n  script: |\n    project: group/example\n"
+    )
+    matches = _IncludeInventoryPattern().check(source, source.splitlines())
+    assert len(matches) == 1
+    assert not isinstance(matches, IncompletePatternMatches)
+    assert "group/template" in matches[0][1]
+
+
+def test_inventory_keeps_completed_sibling_and_reports_ambiguous_component() -> None:
+    source = (
+        "include:\n"
+        "  - project: group/shared\n"
+        "    file: ci.yml\n"
+        "  - component: example.test/group/components/example@1.0\n"
+        "    component: example.test/group/components/other@1.0\n"
+    )
+    matches = _IncludeInventoryPattern().check(source, source.splitlines())
+    assert isinstance(matches, IncompletePatternMatches)
+    assert matches == [(2, "- project: group/shared")]
+
+
+@pytest.mark.parametrize("entry", ["project: null", "component: false", "project: ~"])
+def test_inventory_preserves_unknown_for_non_string_include_target(entry: str) -> None:
+    source = f"include:\n  - project: group/shared\n    file: ci.yml\n  - {entry}\n"
+    matches = _IncludeInventoryPattern().check(source, source.splitlines())
+    assert isinstance(matches, IncompletePatternMatches)
+    assert matches == [(2, "- project: group/shared")]
+
+
+def test_inventory_declares_project_without_repeating_revision_diagnostic() -> None:
+    source = "include:\n  - project: group/shared\n    ref: $SELECTOR\n    file: ci.yml\n"
+    matches = _IncludeInventoryPattern().check(source, source.splitlines())
+    assert not isinstance(matches, IncompletePatternMatches)
+    assert matches == [(2, "- project: group/shared")]
+    refs, unresolved = inspect_gitlab_include_refs(".gitlab-ci.yml", source)
+    assert unresolved and refs[0].ref is None

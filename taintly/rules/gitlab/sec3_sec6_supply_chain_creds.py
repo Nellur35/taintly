@@ -11,7 +11,10 @@ from taintly.models import (
 )
 from taintly.platform import gitlab_archived_check
 from taintly.rules.gitlab._image_refs import GitlabUnpinnedImagePattern
-from taintly.rules.gitlab._include_refs import _IncludeProjectMutableRefPattern
+from taintly.rules.gitlab._include_refs import (
+    _IncludeInventoryPattern,
+    _IncludeProjectMutableRefPattern,
+)
 
 # ---------------------------------------------------------------------------
 # SEC3-GL-008 — archived include:project detection (opt-in)
@@ -180,29 +183,12 @@ RULES: list[Rule] = [
         review_needed=True,
         finding_family="Mutable dependency references",
         description=(
-            "The pipeline includes CI configuration from another GitLab "
-            "project (``include: project:``) or a CI Component "
-            "(``include: component:``).  External includes are "
-            "supply-chain dependencies — every fetch executes whatever "
-            "stages the included project defines, with this project's "
-            "runner token and protected-variable scope.  Use "
-            "``--baseline`` to snapshot the current set of external "
-            "includes and ``--diff`` on subsequent scans to surface "
-            "only new dependencies that need review."
+            "This file declares a project include or CI component. Review the "
+            "dependency before accepting it. The resolved source, conditions and "
+            "effective job permissions require separate evidence. Use "
+            "``--baseline`` and ``--diff`` to review newly declared dependencies."
         ),
-        pattern=RegexPattern(
-            # Fires on either:
-            #   project: 'group/project'        (or " or no quotes)
-            #   component: '$CI_SERVER_FQDN/group/project/component@version'
-            # Local includes (`local:`) and remote-URL includes
-            # (`remote:`) are handled by SEC3-GL-001 with stricter
-            # severity, so excluded here.
-            match=r"^\s*(?:-\s*)?(?:project|component):\s*['\"]?(\S+)",
-            exclude=[
-                r"^\s*#",
-                r"^\s*(?:-\s*)?(?:local|remote|file|inputs):",
-            ],
-        ),
+        pattern=_IncludeInventoryPattern(),
         remediation=(
             "Each finding is the *first* occurrence of an external CI "
             "include in this scan; review the source project's owner, "
@@ -215,36 +201,23 @@ RULES: list[Rule] = [
         ),
         reference="https://docs.gitlab.com/ee/ci/yaml/includes.html",
         test_positive=[
-            "  - project: 'mygroup/ci-templates'",
-            '  - project: "acme-corp/shared"',
-            "  - component: '$CI_SERVER_FQDN/group/component-project/component@1.0'",
+            '{"include": {"project": "mygroup/ci-templates"}}',
+            '{"include": [{"project": "acme-corp/shared"}]}',
+            '{"include": {"component": "$CI_SERVER_FQDN/group/component-project/component@1.0"}}',
         ],
         test_negative=[
-            # Local include — not a third-party dep.
-            "  - local: '/ci/build.yml'",
-            # Remote URL — handled by SEC3-GL-001.
-            "  - remote: 'https://example.com/ci.yml'",
-            # `file:` is a sibling key inside a project block, not the
-            # include source itself — the project: key in the same
-            # block fires the finding.
-            "    file: '/templates/build.yml'",
-            # `inputs:` is the params block for a CI Component, not a
-            # source.
-            "    inputs:",
-            # Comment.
-            "  # - project: 'mygroup/ci-templates'",
+            "include:\n  - local: '/ci/build.yml'",
+            "include:\n  - remote: 'https://example.com/ci.yml'",
+            "job:\n  trigger:\n    project: acme-corp/other",
+            "job:\n  script: |\n    echo sample\n    project: acme-corp/example",
+            "# include:\n#   - project: acme-corp/example",
         ],
         stride=["T"],
         threat_narrative=(
-            "External CI includes execute their declared stages with "
-            "this project's runner token and protected-variable scope. "
-            "An attacker who compromises the included project, or "
-            "force-pushes a tag the include resolves to, gains "
-            "execution in every consumer's pipeline.  This rule does "
-            "not claim any specific include is malicious — it surfaces "
-            "the external dependency set so a human reviewer can make "
-            "the trust decision once, with ``--baseline`` / ``--diff`` "
-            "ensuring new additions don't slip through."
+            "An external include can add or change jobs in the consumer pipeline. "
+            "A reference that moves can change the included configuration without a "
+            "change to this file. This inventory entry identifies the declaration; "
+            "the resolved source and execution context require provider evidence."
         ),
         confidence="medium",
     ),

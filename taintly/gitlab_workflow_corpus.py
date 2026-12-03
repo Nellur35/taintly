@@ -596,9 +596,14 @@ def _local_paths_from_include_block(block: str) -> list[str]:
 
 
 def inspect_gitlab_include_refs(
-    filepath: str, content: str, *, truncated: bool = False
+    filepath: str,
+    content: str,
+    *,
+    truncated: bool = False,
+    inventory_kinds: frozenset[str] | None = None,
 ) -> tuple[list[GitLabIncludeRef], bool]:
-    """Read source-owned cross-project include selectors and report unresolved portions."""
+    """Read owned includes and report unresolved declaration shapes for selected kinds."""
+    declaration_kinds = inventory_kinds if inventory_kinds is not None else {"project"}
     if "include" not in content:
         return [], False
     if truncated:
@@ -650,18 +655,24 @@ def inspect_gitlab_include_refs(
     for owner, values in fields.items():
         kinds = [kind for kind in values if kind in _LOCAL_INCLUDE_PROVIDER_KEYS]
         if len(kinds) != 1 or keys[owner + ("local",)]:
-            unresolved |= "project" in kinds
+            unresolved |= bool(declaration_kinds.intersection(kinds))
             continue
         kind = kinds[0]
         provider_path = owner + (kind,)
         providers = values[kind]
         if len(providers) != 1 or keys[provider_path] > 1:
-            unresolved |= kind == "project"
+            unresolved |= kind in declaration_kinds
             continue
         provider = providers[0]
         target = (provider.value or "").strip()
-        if not target:
-            unresolved |= kind == "project"
+        invalid_inventory_scalar = (
+            inventory_kinds is not None
+            and kind in inventory_kinds
+            and provider.value_kind == "plain"
+            and target.lower() in {"null", "~", "true", "false"}
+        )
+        if not target or invalid_inventory_scalar:
+            unresolved |= kind in declaration_kinds
             continue
         ref: str | None = ""
         if kind == "project":
@@ -699,7 +710,8 @@ def inspect_gitlab_include_refs(
                 target = f"{target}:{files[0].value}"
             if ref:
                 target = f"{target}@{ref}"
-            unresolved |= ref is None
+            if inventory_kinds is None:
+                unresolved |= ref is None
         refs.append(GitLabIncludeRef(kind, target, ref, filepath, provider.line))
     return refs, unresolved
 

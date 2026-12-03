@@ -169,7 +169,7 @@
   "gitlab/vulnerable/registry_override.yml": "778cf631c07f740fe03540ac4aa3a65c35eb45414a487364e72a1901eeab90b2",
   "gitlab/vulnerable/security_gate_allow_failure.yml": "01d000f93bd194d3d9ed9ddd70ac3e9b74f1fcd2c6a9a2beab910aca75547632",
   "gitlab/vulnerable/service_latest.yml": "718e846c2891532005293d8ba767933142d31ad84dabd47f0a78070c2f9a2dbe",
-  "gitlab/vulnerable/trigger_with_job_token.yml": "ce981f615581fab7c24bb4a9be58faae82af5786b6ddc931982b39e0db6a6b92",
+  "gitlab/vulnerable/trigger_with_job_token.yml": "acec2dd29f70099956ae5d2507652cc411b761d349495e85c9e1c04b4b35023d",
   "gitlab/vulnerable/unquoted_commit_message.yml": "fef50954068ca71954b7f0f2b1c37b8c3374193546aa1d0c66fcdd677428f239",
   "gitlab/vulnerable/unquoted_ref_name.yml": "558507130a091fbf4ea7979afda3fc1b43048e159586825b1fb894f94abb6bf7",
   "gitlab/vulnerable/wget_pipe_bash.yml": "6ba539ebc5f732f45b86f5e9c56cb30ed438660d468acdfbfa441432d1286dc0",
