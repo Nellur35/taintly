@@ -105,6 +105,14 @@ def main() -> None:
         source = sources["partial"]
         partial = scan(cli, source, 11, "incomplete")
         errors = partial["errors"]
+        missing_paths = {
+            path
+            for path in MISSING_PATHS
+            for row in errors
+            if row["description"].startswith(
+                f"GitLab local include {path!r} has no available file in the scanned checkout."
+            )
+        }
         if (
             has_blocker(partial)
             or len(errors) != len(MISSING_PATHS)
@@ -114,10 +122,7 @@ def main() -> None:
                 or Path(row["file"]).resolve() != source.resolve()
                 for row in errors
             )
-            or any(
-                sum(path in row["description"] for row in errors) != 1
-                for path in MISSING_PATHS
-            )
+            or missing_paths != set(MISSING_PATHS)
         ):
             raise SystemExit(f"partial: expected two source-owned missing includes, got {partial}")
         print("partial: exit 11, incomplete coverage with two source-owned missing includes")
