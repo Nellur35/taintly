@@ -36,7 +36,7 @@ pytest-xdist
 # Security floor for the dev/CI dependency stack; no runtime dependency.
 urllib3>=2.8.0
 msgpack>=1.2.3
-certifi>=2026.10.19
+certifi>=2026.11.20
 
 # The security audit toolchain uses filelock through CacheControl.
 # Keep at or above the fixed release required by the dependency audit.
