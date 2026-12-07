@@ -92,6 +92,13 @@ def _redact_line(line: str) -> str:
     return line
 
 
+def redact_credential_tokens(text: str) -> str:
+    """Redact recognizable credential tokens and secret-bearing URLs in prose."""
+    text = _URI_USERINFO.sub(lambda match: match[1] + REDACTED + match[3], text)
+    text = _SLACK_WEBHOOK.sub(lambda match: match[1] + REDACTED, text)
+    return _GITHUB_TOKEN.sub(REDACTED, text)
+
+
 def redact_snippet(snippet: str, rule_id: str = "") -> str:
     """Show source labels while withholding recognized literal values."""
     lines = snippet.split("\n")
@@ -104,10 +111,7 @@ def redact_snippet(snippet: str, rule_id: str = "") -> str:
                 lines[index:] = [line[: match.end()] + REDACTED]
                 break
         lines[index] = _redact_line(line)
-    result = "\n".join(lines)
-    result = _URI_USERINFO.sub(lambda match: match[1] + REDACTED + match[3], result)
-    result = _SLACK_WEBHOOK.sub(lambda match: match[1] + REDACTED, result)
-    result = _GITHUB_TOKEN.sub(REDACTED, result)
+    result = redact_credential_tokens("\n".join(lines))
     if result == snippet and snippet and rule_id in _LITERAL_CREDENTIAL_RULES:
         return REDACTED
     return result

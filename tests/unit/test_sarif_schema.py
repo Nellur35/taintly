@@ -16,6 +16,7 @@ schema file needs vendoring or fetching.  Degrades safely (skips) if
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -92,6 +93,74 @@ def test_sarif_results_locations_are_well_formed(one_report):
     sarif = json.loads(format_sarif(one_report))
     for result in sarif["runs"][0]["results"]:
         assert result.get("locations"), f"result {result.get('ruleId')} has no locations"
+
+
+def test_sarif_shared_remediation_preserves_safe_multiline_help(one_report):
+    finding = one_report.findings[0]
+    finding.rule_id = "SEC2-GH-004"
+    placeholder = "${{ secrets.REGISTRY_PASSWORD }}"
+    token = "ghp_" + "x" * 36
+    finding.remediation = (
+        f"Use a secret reference:\n\n    password: {placeholder}\n"
+        f"Rotate the previous token \x1b[31m{token}\x1b[0m."
+    )
+    one_report.add(replace(finding, line=finding.line + 1))
+
+    run = json.loads(format_sarif(one_report))["runs"][0]
+
+    assert run["tool"]["driver"]["rules"][0]["help"]["text"] == (
+        f"Use a secret reference:\n\n    password: {placeholder}\n"
+        "Rotate the previous token [REDACTED]."
+    )
+    assert all("remediation" not in result.get("properties", {}) for result in run["results"])
+
+
+def test_sarif_different_remediation_stays_with_each_result(one_report):
+    finding = one_report.findings[0]
+    finding.rule_id = "AI-GH-021"
+    finding.remediation = "Review the existing job.\nVerify its runtime configuration."
+    one_report.add(replace(finding, file="other.yml", remediation="Pin the selected artifact."))
+    one_report.add(replace(finding, file="missing.yml", remediation=""))
+
+    run = json.loads(format_sarif(one_report))["runs"][0]
+
+    assert "help" not in run["tool"]["driver"]["rules"][0]
+    actual = {
+        result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]: result.get(
+            "properties", {}
+        ).get("remediation")
+        for result in run["results"]
+    }
+    assert actual == {
+        finding.file: finding.remediation,
+        "other.yml": "Pin the selected artifact.",
+        "missing.yml": None,
+    }
+
+
+def test_sarif_legacy_rule_keeps_the_first_line_in_shared_and_result_help(one_report):
+    finding = one_report.findings[0]
+    finding.rule_id = "SEC9-GH-006"
+    finding.remediation = "Verify the checksum first.\nLegacy shell example."
+    one_report.add(
+        replace(
+            finding,
+            file="same.yml",
+            remediation="Verify the checksum first.\nAnother legacy example.",
+        )
+    )
+    scan = json.loads(format_sarif(one_report))["runs"][0]
+    assert scan["tool"]["driver"]["rules"][0]["help"]["text"] == "Verify the checksum first."
+
+    one_report.add(
+        replace(finding, file="other.yml", remediation="Use a pinned artifact.\nLegacy detail.")
+    )
+    scan = json.loads(format_sarif(one_report))["runs"][0]
+    assert "help" not in scan["tool"]["driver"]["rules"][0]
+    assert {row["properties"]["remediation"] for row in scan["results"]} == {
+        "Verify the checksum first.",
+        "Use a pinned artifact.",
+    }
 
 
 def test_schema_gate_actually_rejects_malformed_sarif():

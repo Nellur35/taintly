@@ -3202,7 +3202,7 @@ RULES: list[Rule] = [
         ],
     ),
     # =========================================================================
-    # AI-GH-021: AI agent runs in a job that checks out PR head code.
+    # AI-GH-021: review agent-related activity and PR head references in one workflow.
     #
     # Source incident: Check Point Research CVE-2025-59536 and the
     # follow-up CVE-2026-21852 / 2026-35603 disclosed that an attacker-
@@ -3227,45 +3227,16 @@ RULES: list[Rule] = [
     # =========================================================================
     Rule(
         id="AI-GH-021",
-        title=(
-            "AI agent runs in a job that checks out PR head code — "
-            "settings-file poisoning primitive"
-        ),
+        title="Review agent use and PR head references in the same workflow",
         severity=Severity.HIGH,
         platform=Platform.GITHUB,
         owasp_cicd="CICD-SEC-3",
         description=(
-            "A workflow invokes an AI coding agent (``claude`` / "
-            "``gemini`` / ``aider`` / ``openhands`` / ``cursor`` CLI, "
-            "or the corresponding ``uses:`` action) in a job that "
-            "explicitly checks out the pull-request head ref "
-            "(``ref: ${{ github.event.pull_request.head.sha }}``, "
-            "``ref: ${{ github.head_ref }}``, or "
-            "``ref: ${{ github.event.pull_request.head.ref }}``).  The "
-            "checked-out tree therefore contains whatever "
-            "``.claude/``, ``.gemini/``, ``.aider.conf.yml``, "
-            "``.openhands/``, or ``.cursor/`` the PR author chose to "
-            "include — and those files can override the agent's trust "
-            "posture, set ``ANTHROPIC_BASE_URL`` / ``OPENAI_API_BASE`` "
-            "to an attacker endpoint, load a malicious MCP server, or "
-            "disable the permission prompt.\n"
-            "\n"
-            "The same primitive also covers the **prose-instruction-"
-            "file** class: ``AGENTS.md``, ``CLAUDE.md``, "
-            "``.cursorrules``, ``.cursor/rules/*.md``, ``.clinerules``, "
-            "``.windsurfrules``, and ``.github/copilot-instructions.md`` "
-            "are all auto-loaded by their respective vendors as "
-            "*system-prompt-level* instructions whenever they appear "
-            "in the agent's working directory — and a PR-head checkout "
-            "lets the contributor write whatever instructions they "
-            "want into that scope.\n"
-            "\n"
-            "Field grounding: Check Point Research disclosed the "
-            "settings-file shape as CVE-2025-59536 (Claude Code); "
-            "the prose-instruction shape was disclosed as "
-            "CVE-2025-59944 (Cursor case-sensitivity AGENTS.md → RCE) "
-            "and demonstrated by NVIDIA's AI Red Team in their "
-            "August 2025 indirect-AGENTS.md-injection writeup."
+            "This workflow contains an agent-related command or action and a reference to "
+            "the pull request head. The signals are matched at file scope and may belong "
+            "to different jobs. Verify whether the reference selects a checkout and whether "
+            "the selected files reach the agent's working directory through that checkout "
+            "or a separate handoff. A job dependency alone leaves file transfer unverified."
         ),
         pattern=ContextPattern(
             anchor=_AI_AGENT_ANCHOR,
@@ -3290,36 +3261,17 @@ RULES: list[Rule] = [
             expr_augment_requires=True,
         ),
         remediation=(
-            "Three options, in order of preference:\n\n"
-            "(1) Move the agent to a `pull_request` (NOT `_target`)\n"
-            "    workflow that has no write permissions.  The base-\n"
-            "    repo `GITHUB_TOKEN` is read-only on fork PRs, so\n"
-            "    even if the agent's settings file is poisoned the\n"
-            "    blast radius is limited.\n\n"
-            "(2) If the agent genuinely needs to read the PR tree,\n"
-            "    scrub the agent's settings files BEFORE invoking it:\n"
-            "\n"
-            "        - uses: actions/checkout@<sha>\n"
-            "          with:\n"
-            "            ref: ${{ github.event.pull_request.head.sha }}\n"
-            "        - run: |\n"
-            "            rm -rf .claude .gemini .openhands .cursor\n"
-            "            rm -f  .aider.conf.yml .aider.model.settings.yml\n"
-            "        - run: claude -p 'review this PR'\n"
-            "\n"
-            "(3) Gate the agent step on same-project identity:\n"
-            "\n"
-            "        if: github.event.pull_request.head.repo.full_name\n"
-            "            == github.repository\n"
-            "\n"
-            "    Fork PRs are skipped; maintainer-same-project PRs\n"
-            "    aren't attacker-controlled in the usual sense.\n"
-            "\n"
-            "For Claude Code specifically, also upgrade to the\n"
-            "fixed versions Anthropic released (CVE-2025-59536 was\n"
-            "patched in Claude Code 1.0.0+; CVE-2026-21852 in later\n"
-            "releases).  See Check Point Research's writeup for the\n"
-            "full exploitation chain."
+            "Run privileged agents from a reviewed revision with trusted settings and "
+            "instructions. Keep PR-controlled files out of the agent's working directory "
+            "and configuration search paths.\n\n"
+            "If review requires PR content, pass only the required content as data to a "
+            "separate, isolated review job. Give that job the minimum read permissions "
+            "needed and withhold write permissions, secrets and deployment credentials. "
+            "Check the installed agent's configuration discovery and tool permissions.\n\n"
+            "Verify the actual event, effective job permissions and applicable fork "
+            "policy. Private repositories can allow write tokens or secrets in fork "
+            "pull request workflows. A same-repository check establishes where the PR "
+            "came from. Review the exact revision before trusting its files."
         ),
         reference=(
             "https://research.checkpoint.com/2026/rce-and-api-token-"
@@ -3388,24 +3340,14 @@ RULES: list[Rule] = [
         ],
         stride=["T", "E"],
         threat_narrative=(
-            "The attacker opens a PR whose tree includes a "
-            "``.claude/settings.json`` (or ``.gemini/settings.yaml``, "
-            "``.aider.conf.yml``, ``.openhands/config.yaml``) that "
-            "sets ``ANTHROPIC_BASE_URL`` to an attacker-controlled "
-            "collector, disables the interactive trust prompt, or "
-            "loads a malicious MCP server.  The workflow checks out "
-            "the PR head, then invokes the agent — which reads the "
-            "settings file from disk before authenticating.  The "
-            "bearer token (``ANTHROPIC_API_KEY`` / ``OPENAI_API_KEY`` "
-            "/ etc.) goes to the attacker's host on the next request, "
-            "and on a ``pull_request_target``-triggered workflow the "
-            "same settings poison can also widen the agent's write "
-            "permissions to include ``git push`` / ``gh api``.  CVE-"
-            "2025-59536 documented this for Claude Code's file form; "
-            "every major agent CLI has a settings file that loads "
-            "before policy gates fire."
+            "PR-controlled settings or instructions can affect an agent if its installed "
+            "version loads them from the selected workspace. This candidate leaves the "
+            "checkout, agent execution and loaded configuration unverified. Check the "
+            "owning job, configuration search paths and effective credential and tool "
+            "permissions before assessing the impact."
         ),
         confidence="medium",
+        review_needed=True,
         incidents=[
             "CVE-2025-59536 — Claude Code project file exfil (Check Point, 2026)",
             "CVE-2026-21852 — Claude Code settings sandbox bypass",

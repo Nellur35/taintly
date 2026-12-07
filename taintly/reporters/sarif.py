@@ -10,8 +10,10 @@ from typing import Any
 from urllib.parse import quote_from_bytes
 
 from taintly.baseline import fingerprint
+from taintly.evidence_redaction import redact_credential_tokens
 from taintly.git_evidence import GitEvidenceError, read_local_git
-from taintly.models import AuditReport, Severity
+from taintly.models import AuditReport, Finding, Severity
+from taintly.reporters._encoding import strip_terminal_controls
 from taintly.reporters.text import INVENTORY_RULE_IDS, _security_findings
 from taintly.source_inventory import engine_error_message
 
@@ -52,7 +54,21 @@ def _tool_version() -> str:
     return _TOOL_VERSION
 
 
-def _build_rules(findings: list[Any]) -> list[dict[str, Any]]:
+# These rules have reviewed multiline help. Legacy examples can assume a shell
+# that stops on failure, so publishing their tails requires separate review.
+_FULL_HELP_RULES = frozenset({"AI-GH-021", "SEC2-GH-004"})
+
+
+def _remediation_text(rule_id: str, guidance: str) -> str:
+    if rule_id not in _FULL_HELP_RULES:
+        guidance = guidance.partition("\n")[0]
+    plain = "\n".join(strip_terminal_controls(line) for line in guidance.split("\n"))
+    return redact_credential_tokens(plain) if plain.strip() else ""
+
+
+def _build_rules(
+    findings: list[Finding], shared_remediation: dict[str, str | None]
+) -> list[dict[str, Any]]:
     """Build the SARIF rules array from unique findings (caller passes a
     deterministically-sorted list so the rules array order is stable)."""
     seen: dict[str, dict[str, Any]] = {}
@@ -79,8 +95,8 @@ def _build_rules(findings: list[Any]) -> list[dict[str, Any]]:
         }
         if f.reference:
             rule["helpUri"] = f.reference
-        if f.remediation:
-            rule["help"] = {"text": f.remediation.split("\n")[0]}
+        if guidance := shared_remediation[f.rule_id]:
+            rule["help"] = {"text": guidance}
         seen[f.rule_id] = rule
     return list(seen.values())
 
@@ -155,7 +171,14 @@ def format_sarif(report: AuditReport) -> str:
     # Sort once up front so the rules array, results, and artifacts are all
     # emitted in a stable, content-derived order — byte-identical across runs.
     findings = sorted(report.findings, key=_finding_sort_key)
-    rules = _build_rules(findings)
+    # A rule descriptor is shared by its results. Context-specific guidance
+    # belongs to the finding that produced it.
+    remediation = [_remediation_text(f.rule_id, f.remediation) for f in findings]
+    shared_remediation: dict[str, str | None] = {}
+    for f, guidance in zip(findings, remediation, strict=True):
+        if shared_remediation.setdefault(f.rule_id, guidance) != guidance:
+            shared_remediation[f.rule_id] = None
+    rules = _build_rules(findings, shared_remediation)
     root = _source_root(report.repo_path) if findings else None
     artifact_locations = {
         filepath: _artifact_location(root, filepath)
@@ -163,7 +186,7 @@ def format_sarif(report: AuditReport) -> str:
     }
 
     results = []
-    for f in findings:
+    for f, guidance in zip(findings, remediation, strict=True):
         # v2 reporting metadata travels in SARIF "properties" — GitHub and
         # GitLab both preserve unknown properties and surface them in
         # their dashboards so integrations can filter/group on these
@@ -189,6 +212,8 @@ def format_sarif(report: AuditReport) -> str:
             properties["suppression_reason"] = f.suppression_reason
         if f.calibration_reason:
             properties["calibration_reason"] = f.calibration_reason
+        if shared_remediation[f.rule_id] is None and guidance:
+            properties["remediation"] = guidance
 
         # Inventory items (third-party CI surface area to review
         # periodically) get SARIF ``kind: "review"`` so dashboards
