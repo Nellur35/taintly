@@ -39,5 +39,5 @@ msgpack>=1.2.3
 certifi>=2026.10.19
 
 # The security audit toolchain uses filelock through CacheControl.
-# The fixes for GHSA-69hj-f68j-2879 and GHSA-8mx5-7m5m-r77g require 4.2.1+.
-filelock>=4.2.1; python_version >= "3.11"
+# Keep at or above the fixed release required by the dependency audit.
+filelock>=4.3.0; python_version >= "3.11"
