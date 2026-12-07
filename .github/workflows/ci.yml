@@ -212,6 +212,13 @@ jobs:
           cache: 'pip'
           cache-dependency-path: requirements-dev.lock
 
+      - name: Installed CLI smoke
+        run: |
+          python -m venv "$RUNNER_TEMP/taintly-smoke"
+          source "$RUNNER_TEMP/taintly-smoke/bin/activate"
+          python -m pip install --no-deps .
+          python scripts/check_installed_cli.py
+
       - name: Install dev toolchain (hash-pinned)
         # Hash-pinned install — see the lint job for the rationale. The
         # lock carries pytest / pytest-cov and hypothesis (which pulls in
