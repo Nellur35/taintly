@@ -38,6 +38,10 @@ updates:
     commit-message:
       prefix: "ci"
       include: "scope"
+    groups:
+      codeql:
+        patterns:
+          - "github/codeql-action*"
 
   - package-ecosystem: "pip"
     directory: "/"
