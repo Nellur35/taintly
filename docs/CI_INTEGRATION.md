@@ -174,6 +174,12 @@ report, the upload step is skipped. A valid report can still be uploaded when
 the scanner finds a blocking issue or reports incomplete coverage. Read the scan
 step's exit status alongside the SARIF.
 
+Shared remediation is stored in the rule's `help.text`. When the suggested
+action varies by finding, the SARIF artifact carries it in each result's
+`properties.remediation`. Reviewed guidance for `AI-GH-021` and `SEC2-GH-004`
+includes the full text. Other rules use their first line. The JSON report
+carries the full per-finding remediation.
+
 ## Using taintly as a CI gate
 
 Choose a gate according to whether the codebase already has findings.
