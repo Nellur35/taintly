@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import urllib.error
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from taintly.engine import scan_file, scan_repo
 from taintly.models import Platform
 from taintly.parsers.structural.tokenizer import TokenizerError, tokenize
 from taintly.platform import github_archived_check, gitlab_archived_check
+from taintly.reporters.sarif import format_sarif
 from taintly.rules.registry import load_all_rules
 
 
@@ -42,6 +44,38 @@ def _write(path: Path, content: str) -> Path:
 
 def _rule_ids(findings) -> set[str]:
     return {f.rule_id for f in findings}
+
+
+def test_ai_gh_021_reports_sibling_job_signals_as_review(tmp_path, github_rules):
+    _write(
+        tmp_path / ".github" / "workflows" / "ci.yml",
+        "on: pull_request\n"
+        "jobs:\n"
+        "  inspect-pr:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        "      - uses: actions/checkout@v4\n"
+        "        with:\n"
+        "          ref: ${{ github.event.pull_request.head.sha }}\n"
+        "  review:\n"
+        "    needs: inspect-pr\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        "      - uses: actions/checkout@v4\n"
+        "        with:\n"
+        "          ref: ${{ github.event.pull_request.base.sha }}\n"
+        "      - run: npm install -g @anthropic-ai/claude-code\n",
+    )
+    (report,) = scan_repo(str(tmp_path), github_rules, Platform.GITHUB)
+    (finding,) = [finding for finding in report.findings if finding.rule_id == "AI-GH-021"]
+
+    assert finding.line == 16
+    assert finding.review_needed is True
+    assert "may belong to different jobs" in finding.description
+    run = json.loads(format_sarif(report))["runs"][0]
+    (result,) = [entry for entry in run["results"] if entry["ruleId"] == "AI-GH-021"]
+    assert result["properties"]["review_needed"] is True
+    assert "leaves file transfer unverified" in result["message"]["text"]
 
 
 def test_sec2_gh_002_accepts_quoted_workflow_call_only_trigger(tmp_path, github_rules):

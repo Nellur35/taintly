@@ -3626,35 +3626,22 @@ RULES: list[Rule] = [
     # =========================================================================
     Rule(
         id="SEC10-JK-001",
-        title="Declarative pipeline has no post { always { } } block — no guaranteed cleanup or audit trail",
+        title="Pipeline-level post { always { } } was not established",
         severity=Severity.LOW,
         platform=Platform.JENKINS,
         owasp_cicd="CICD-SEC-10",
         description=(
-            "A Jenkins declarative pipeline does not contain a post { always { ... } } "
-            "block. Without this, there is no guaranteed cleanup or audit logging step "
-            "that runs regardless of whether the pipeline succeeds or fails. "
-            "In security-sensitive pipelines, post { always } is used to delete temporary "
-            "credential files from the workspace, report pipeline completion to a SIEM, "
-            "send failure notifications, and clean up test deployments. The absence of "
-            "cleanup creates a window where credential files or sensitive artifacts persist "
-            "on the agent after a failed build."
+            "The analyzed Jenkinsfile did not establish a complete post { always { ... } } "
+            "block owned by the pipeline. Stage handlers, other post conditions, and "
+            "shared-library steps may provide cleanup or logging. Their coverage and "
+            "runtime behavior require separate evidence."
         ),
         pattern=_PipelineWithoutAlwaysPostPattern(),
         remediation=(
-            "Add a post block with an always section:\n\n"
-            "pipeline {\n"
-            "    ...\n"
-            "    post {\n"
-            "        always {\n"
-            "            cleanWs()\n"
-            "            sh 'rm -f /tmp/*.pem /tmp/*.key'\n"
-            "        }\n"
-            "        failure {\n"
-            '            slackSend message: "Pipeline failed: ${env.BUILD_URL}"\n'
-            "        }\n"
-            "    }\n"
-            "}"
+            "Check cleanup and logging in the existing completion handlers and any shared "
+            "library they call. Add handling for uncovered outcomes. Use a pipeline-level "
+            "post { always { ... } } block for actions intended to run after every pipeline "
+            "completion, and verify that they work under the required conditions."
         ),
         reference="https://www.jenkins.io/doc/book/pipeline/syntax/#post",
         test_positive=[
@@ -3665,11 +3652,9 @@ RULES: list[Rule] = [
         ],
         stride=["R"],
         threat_narrative=(
-            "Without a post { always { } } block there is no guaranteed cleanup path — "
-            "temporary credentials written to disk, debug artifacts, or sensitive workspace "
-            "files may persist on the agent between builds. post { always } is also where "
-            "audit logging hooks, notification steps, and forensic artifact uploads should "
-            "live; omitting it silently removes the audit trail."
+            "If a completion path lacks effective cleanup, temporary files may remain on "
+            "a reused agent. Check the handling of each relevant outcome before drawing a "
+            "conclusion about retained files or missing audit records."
         ),
         confidence="high",
     ),
