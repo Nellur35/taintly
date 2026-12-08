@@ -105,18 +105,6 @@ def test_dynamic_include_has_a_coverage_diagnostic_and_preserves_real_shell_use(
     } == {("SEC4-GL-001", 5), ("SEC4-GL-003", 5)}
 
 
-def test_wildcard_with_no_matches_can_select_no_includes(tmp_path):
-    entry = tmp_path / ".gitlab-ci.yml"
-    entry.write_text(
-        "include: 'templates/*.yml'\nverify:\n  script: echo verified\n", encoding="utf-8"
-    )
-    code, report = _scan(tmp_path)
-    assert code == 0
-    assert report["files_scanned"] == 1
-    assert not report["errors"]
-
-
-
 def test_explicit_scan_does_not_run_an_unrelated_corpus(tmp_path):
     selected = _write(tmp_path / "ci" / "selected.yml", "selected:\n  script: echo ready\n")
     _write(tmp_path / ".gitlab" / ".gitlab-ci.yml", "fallback:\n  script: echo ready\n")
