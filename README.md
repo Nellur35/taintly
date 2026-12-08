@@ -21,7 +21,7 @@ Pure stdlib, zero deps — clone and run:
 ```bash
 git clone https://github.com/Nellur35/taintly.git
 cd taintly
-git checkout --detach 596880bb81ee314a7bb016a5d24a79e25f3966a8
+git checkout --detach 7ab5b652ad461140d9972a911a0173e0ab39343d
 python -m taintly /path/to/your/repo
 ```
 
@@ -62,9 +62,9 @@ The report distinguishes review-needed findings and incomplete analysis.
 **GitHub Actions** — after checking out the target repository:
 
 ```yaml
-- uses: Nellur35/taintly@596880bb81ee314a7bb016a5d24a79e25f3966a8  # reviewed commit
+- uses: Nellur35/taintly@7ab5b652ad461140d9972a911a0173e0ab39343d  # reviewed commit
   with:
-    version: 596880bb81ee314a7bb016a5d24a79e25f3966a8
+    version: 7ab5b652ad461140d9972a911a0173e0ab39343d
     fail-on: HIGH
 ```
 
