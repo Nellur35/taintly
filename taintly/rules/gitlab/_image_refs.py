@@ -43,7 +43,8 @@ class GitlabUnpinnedImagePattern:
         if "image" not in content and (self.latest_only or "services" not in content):
             return []
         matches: list[tuple[int, str]] = []
-        unresolved = False
+        incomplete_yaml = False
+        unresolved_lines: set[int] = set()
         events = tuple(
             walk_workflow(
                 ".gitlab-ci.yml", content=content, include_keys=True, include_merge_origins=True
@@ -56,7 +57,7 @@ class GitlabUnpinnedImagePattern:
         }
         for event in events:
             if event.kind in {EventKind.ERROR, EventKind.CUTOFF}:
-                unresolved = True
+                incomplete_yaml = True
                 continue
             if event.kind is not EventKind.LEAF_SCALAR or event.value is None:
                 continue
@@ -88,33 +89,47 @@ class GitlabUnpinnedImagePattern:
                 continue
             reference = event.value.strip()
             if not reference or _IMAGE_VARIABLE_RE.fullmatch(reference):
-                unresolved = True
+                unresolved_lines.add(event.line)
                 continue
             if _IMAGE_DIGEST_RE.search(reference):
                 continue
             if "@" in reference:
                 # An expression or unsupported digest syntax is not evidence
                 # that the effective image is either pinned or unpinned.
-                unresolved = True
+                unresolved_lines.add(event.line)
                 continue
             if self.latest_only:
                 # A variable may select a different tag. A registry port, in
                 # contrast, appears before the last slash and is not a tag.
                 if not _LITERAL_IMAGE_RE.fullmatch(reference):
-                    unresolved = True
+                    unresolved_lines.add(event.line)
                     continue
                 image_name = reference.rsplit("/", 1)[-1]
                 _, separator, tag = image_name.rpartition(":")
                 if not image_name or (separator and not tag):
-                    unresolved = True
+                    unresolved_lines.add(event.line)
                     continue
                 if separator and tag != "latest":
                     continue
             if 0 < event.line <= len(lines):
                 matches.append((event.line, lines[event.line - 1].strip()))
-        if unresolved:
+        reasons = []
+        if incomplete_yaml:
+            reasons.append("GitLab YAML could not be fully read")
+        if unresolved_lines:
+            first_lines = sorted(line for line in unresolved_lines if line > 0)
+            display_lines = ", ".join(str(line) for line in first_lines[:5])
+            locations = "line" if len(first_lines) == 1 else "lines"
+            location = f" at source {locations} {display_lines}" if display_lines else ""
+            if len(first_lines) > 5:
+                location += " and additional lines"
+            reasons.append(
+                f"image reference could not be resolved{location}. "
+                "Check the reference and variable values for this pipeline"
+            )
+        if reasons:
             return IncompletePatternMatches(
                 matches,
-                reason=f"{self.rule_id}: image reference or GitLab YAML could not be resolved",
+                reason=f"{self.rule_id}: " + "; ".join(reasons),
             )
         return matches
