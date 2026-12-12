@@ -136,3 +136,22 @@ def test_image_rules_keep_only_effective_merged_job_images(tmp_path: Path) -> No
 
     for rule_id in ("SEC8-GL-001", "SEC3-GL-005"):
         assert [finding.line for finding in _findings(tmp_path, rule_id, content)] == [2, 4]
+
+
+def test_image_diagnostic_points_to_the_unresolved_declaration(tmp_path: Path) -> None:
+    content = (
+        "build:\n"
+        "  image: $PRIVATE_IMAGE\n"
+        "  script: echo ok\n"
+        "docs:\n"
+        "  image: python:latest\n"
+        "  script: echo ok\n"
+    )
+
+    errors = _findings(tmp_path, "ENGINE-ERR", content)
+    for rule_id in ("SEC8-GL-001", "SEC3-GL-005"):
+        (diagnostic,) = [error for error in errors if rule_id in error.title]
+        assert "at source line 2." in diagnostic.description
+        assert "variable values for this pipeline" in diagnostic.description
+        assert "$PRIVATE_IMAGE" not in diagnostic.description
+        assert [finding.line for finding in _findings(tmp_path, rule_id, content)] == [5]
